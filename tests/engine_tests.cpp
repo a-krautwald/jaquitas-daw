@@ -1,0 +1,532 @@
+#include "engine/Drums.h"
+#include "engine/Engine.h"
+
+#include <cstdio>
+#include <functional>
+#include <limits>
+#include <string>
+
+using namespace house;
+
+namespace
+{
+int failures = 0;
+
+void check (bool ok, const std::string& what)
+{
+    std::printf ("%s %s\n", ok ? "ok  " : "FAIL", what.c_str());
+    failures += ok ? 0 : 1;
+}
+
+struct Sound
+{
+    std::vector<float> left, right;
+    float peak (std::size_t from = 0, std::size_t to = std::numeric_limits<std::size_t>::max()) const
+    {
+        auto p = 0.0f;
+        for (auto i = from; i < std::min (to, left.size()); ++i)
+            p = std::max ({ p, std::abs (left[i]), std::abs (right[i]) });
+        return p;
+    }
+    bool isFinite() const
+    {
+        return std::all_of (left.begin(), left.end(), [] (float x) { return std::isfinite (x); })
+               && std::all_of (right.begin(), right.end(), [] (float x) { return std::isfinite (x); });
+    }
+};
+
+void play (Engine& engine, Sound& out, int samples, int block = 256)
+{
+    const auto start = out.left.size();
+    out.left.resize (start + static_cast<std::size_t> (samples));
+    out.right.resize (out.left.size());
+    for (int done = 0; done < samples; done += block)
+        engine.process (out.left.data() + start + done, out.right.data() + start + done, std::min (block, samples - done));
+}
+
+/** How strong one frequency is. */
+double strength (const std::vector<float>& x, double hz, double rate, std::size_t from, std::size_t length)
+{
+    double re = 0.0, im = 0.0;
+    for (std::size_t i = 0; i < length && from + i < x.size(); ++i)
+    {
+        const auto window = 0.5 - 0.5 * std::cos (2.0 * pi * static_cast<double> (i) / static_cast<double> (length));
+        const auto angle = 2.0 * pi * hz * static_cast<double> (i) / rate;
+        re += window * static_cast<double> (x[from + i]) * std::cos (angle);
+        im += window * static_cast<double> (x[from + i]) * std::sin (angle);
+    }
+    return std::sqrt (re * re + im * im);
+}
+
+double strongest (const std::vector<float>& x, double rate, std::size_t from, std::size_t length, double lowest, double highest)
+{
+    double best = 0.0, found = 0.0;
+    for (auto hz = lowest; hz < highest; hz *= 1.004)
+        if (const auto s = strength (x, hz, rate, from, length); s > best)
+        {
+            best = s;
+            found = hz;
+        }
+    return found;
+}
+
+/** Where most of the sound is, in Hz. */
+double brightness (const std::vector<float>& x)
+{
+    double total = 0.0, weighted = 0.0;
+    for (auto hz = 40.0; hz < 20000.0; hz *= 1.06)
+    {
+        const auto s = strength (x, hz, 48000.0, 0, std::min<std::size_t> (x.size(), 12000)) * hz;
+        total += s;
+        weighted += s * std::log (hz);
+    }
+    return std::exp (weighted / total);
+}
+
+/** All four parts of a template, at once. */
+Project everything (int index = 0)
+{
+    auto p = makeTemplate (index);
+    p.settings.on.fill (true);
+    return p;
+}
+
+/** Only a click on the chosen steps, for measuring when things happen. */
+Project clicks (std::initializer_list<int> steps)
+{
+    Project p;
+    p.settings.pump = 0.0f;
+    p.settings.swing = 0.0f;
+    p.settings.on = { true, false, false, false };
+    p.settings.bpm = 120.0f; // 6000 samples a step
+    for (const auto s : steps)
+        p.settings.drumLoops[0].hits[clap][static_cast<std::size_t> (s)] = Hit::accent;
+    auto click = std::make_shared<Sample>();
+    click->left = { 0.6f };
+    p.samples[clap] = click;
+    return p;
+}
+
+std::vector<int> onsets (const Sound& sound)
+{
+    std::vector<int> found;
+    for (std::size_t i = 0; i < sound.left.size(); ++i)
+        if (std::abs (sound.left[i]) > 0.05f && (found.empty() || static_cast<int> (i) > found.back() + 100))
+            found.push_back (static_cast<int> (i));
+    return found;
+}
+
+//==============================================================================
+void testKits()
+{
+    for (const auto kit : { kit707, kit808, kit909 })
+        for (int d = 0; d < numDrums; ++d)
+        {
+            const auto drum = static_cast<Drum> (d);
+            const auto s = makeDrum (kit, drum);
+            auto peak = 0.0f, average = 0.0f;
+            auto finite = true;
+            for (const auto x : s->left)
+            {
+                finite = finite && std::isfinite (x);
+                peak = std::max (peak, std::abs (x));
+                average += x / static_cast<float> (s->left.size());
+            }
+            const auto name = std::to_string (kit == kit707 ? 707 : kit == kit808 ? 808 : 909) + " " + nameOf (kit, drum);
+            const auto centre = brightness (s->left);
+            const auto right = drum == kick ? centre < 400.0 : drum == closedHat || drum == openHat ? centre > 5000.0 : centre > 300.0 && centre < 14000.0;
+            check (finite && peak > 0.9f && peak <= 0.96f && std::abs (average) < 0.02f && std::abs (s->left.back()) < 1.0e-4f && right,
+                   name + ": centred on " + std::to_string (static_cast<int> (centre)) + " Hz, " + std::to_string (s->left.size() / 48) + " ms");
+            check (makeDrum (kit, drum)->left == s->left, name + " is the same every time");
+        }
+    const auto tail = [] (Kit kit) { return strongest (makeDrum (kit, kick)->left, 48000.0, 4800, 9600, 30.0, 200.0); };
+    std::printf ("     kicks settle at %.0f, %.0f and %.0f Hz\n", tail (kit707), tail (kit808), tail (kit909));
+    check (tail (kit808) > 45.0 && tail (kit808) < 53.0, "the 808 kick hums at its usual pitch");
+}
+
+void testTiming()
+{
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (clicks ({ 0, 1, 4, 15 }));
+    engine.play();
+    Sound sound;
+    play (engine, sound, 96000 + 1000);
+    const auto late = engine.latency();
+    std::vector<int> expected { 0, 6000, 24000, 90000, 96000 };
+    for (auto& e : expected)
+        e += late;
+    check (onsets (sound) == expected, "steps land on the exact sample, bar after bar");
+
+    auto swung = clicks ({ 0, 1, 2, 3 });
+    swung.settings.swing = 1.0f;
+    Engine other;
+    other.prepare (48000.0);
+    other.set (swung);
+    other.play();
+    Sound second;
+    play (other, second, 24000);
+    expected = { 0, 8000, 12000, 20000 };
+    for (auto& e : expected)
+        e += late;
+    check (onsets (second) == expected, "full swing makes triplets");
+
+    // A tempo whose steps aren't whole samples
+    auto odd = clicks ({ 0 });
+    odd.settings.bpm = 123.0f;
+    Engine third;
+    third.prepare (44100.0);
+    third.set (odd);
+    third.play();
+    const auto bar = 240.0 / 123.0 * 44100.0;
+    Sound skipped, last;
+    play (third, skipped, static_cast<int> (bar * 100.0) - 1000, 512);
+    play (third, last, 2000);
+    const auto found = onsets (last);
+    const auto wanted = bar * 100.0 - (static_cast<int> (bar * 100.0) - 1000) + third.latency();
+    check (found.size() == 1 && std::abs (found[0] - wanted) <= 2.0, "the beat doesn't drift over 100 bars");
+}
+
+void testBlockSizes()
+{
+    const auto run = [] (int block)
+    {
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (everything());
+        engine.play();
+        Sound s;
+        play (engine, s, 200000, block);
+        return s.left;
+    };
+    const auto one = run (480);
+    check (one == run (37) && one == run (4096), "it sounds the same whatever the soundcard's buffer size");
+}
+
+void testLoopsWaitForTheBar()
+{
+    auto p = clicks ({ 0, 8 });
+    p.settings.drumLoops[1].hits[clap][4] = Hit::accent;
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.play();
+    Sound sound;
+    play (engine, sound, 10000);
+    p.settings.loop[drumPart] = 1;
+    engine.set (p);
+    play (engine, sound, 80000);
+    check (engine.currentBar().loops[drumPart] == 0, "another loop waits");
+    play (engine, sound, 90000);
+    check (engine.currentBar().loops[drumPart] == 1, "and comes in at the next bar");
+    p.settings.on[drumPart] = false;
+    engine.set (p);
+    play (engine, sound, 96000);
+    check (engine.currentBar().loops[drumPart] == -1, "turning a part off waits for the bar too");
+    const auto late = engine.latency();
+    check (onsets (sound) == std::vector<int> { late, 48000 + late, 96000 + 24000 + late }, "so that every bar is whole");
+    engine.stop();
+    play (engine, sound, 1000);
+    check (engine.currentStep() == -1, "and it stops");
+}
+
+void testBass()
+{
+    for (const auto wave : { 0, 1 })
+    {
+        Project p;
+        p.settings.on = { false, true, false, false };
+        p.settings.bpm = 90.0f;
+        p.settings.bass = { wave, 0.2f, 0.4f, 0.1f, 1.0f };
+        p.settings.noteLoops[bassPart][0][0].note = 4; // E2
+        p.settings.noteLoops[bassPart][0][8] = { 0, false, true };
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.play();
+        Sound s;
+        play (engine, s, 128000);
+        const auto first = strongest (s.left, 48000.0, 10000, 24000, 45.0, 140.0), second = strongest (s.left, 48000.0, 72000, 24000, 45.0, 140.0);
+        check (std::abs (first - 82.41) < 0.7 && std::abs (second - 55.0) < 0.6,
+               std::string (wave == 0 ? "deep" : "acid") + " bass is in tune: " + std::to_string (first) + " and " + std::to_string (second));
+
+        // How much there is at frequencies that don't belong to the note, which is what bad digital waves sound like
+        const auto wanted = strength (s.left, 82.41, 48000.0, 10000, 24000), between = strength (s.left, 82.41 * 40.5, 48000.0, 10000, 24000);
+        check (between < wanted * 0.001, "and clean between its overtones");
+    }
+}
+
+void testExtremes()
+{
+    for (const auto rate : { 44100.0, 192000.0 })
+        for (const auto knob : { 0.0f, 1.0f })
+        {
+            auto p = everything();
+            auto& s = p.settings;
+            s.loop = { 3, 3, 3, 3 };
+            s.volume = 1.0f;
+            s.bpm = knob > 0.5f ? Settings::fastest : Settings::slowest;
+            s.swing = s.pump = knob;
+            for (auto& d : s.drums)
+                d = { 1.0f, knob, knob };
+            for (auto& c : s.channels)
+                c = { 1.0f, knob, knob, knob, knob > 0.5f ? 0.5f : 0.0f, knob, knob };
+            s.bass = { 1, knob, knob, knob, knob };
+            s.lead = { knob > 0.5f ? 1 : 0, true, knob, knob };
+            s.sampler = { knob > 0.5f, knob, knob, knob };
+            Engine engine;
+            engine.prepare (rate);
+            engine.set (p);
+            engine.play();
+            Sound sound;
+            play (engine, sound, static_cast<int> (rate * 4.0));
+            for (auto& c : p.settings.channels)
+                c = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+            engine.set (p);
+            play (engine, sound, static_cast<int> (rate * 2.0));
+            check (sound.isFinite() && sound.peak() <= 0.891f, "all knobs at " + std::to_string (static_cast<int> (knob)) + ", " + std::to_string (static_cast<int> (rate)) + " Hz: peak " + std::to_string (sound.peak()));
+            engine.stop();
+            play (engine, sound, static_cast<int> (rate * 8.0));
+            check (sound.peak (sound.left.size() - 100) < 1.0e-3f, "and quiet once it's stopped");
+        }
+}
+
+void testTone()
+{
+    const auto loudnessAt = [] (std::function<void (Channel&)> change, double hz)
+    {
+        Tone tone;
+        tone.prepare (48000.0);
+        Channel c;
+        change (c);
+        std::vector<float> out;
+        for (int i = 0; i < 24000; ++i)
+        {
+            const auto x = static_cast<float> (std::sin (2.0 * pi * hz * i / 48000.0));
+            out.push_back (tone.process ({ x, x }, c).left);
+        }
+        return 20.0 * std::log10 (strength (out, hz, 48000.0, 12000, 12000) / 3000.0 + 1.0e-9);
+    };
+    check (std::abs (loudnessAt ([] (Channel&) {}, 60.0)) < 0.1 && std::abs (loudnessAt ([] (Channel&) {}, 12000.0)) < 0.1, "tone knobs in the middle change nothing");
+    check (loudnessAt ([] (Channel& c) { c.low = 0.0f; }, 50.0) < -20.0, "low turned down takes the bass out");
+    check (loudnessAt ([] (Channel& c) { c.high = 0.0f; }, 14000.0) < -20.0, "high turned down takes the treble out");
+    check (loudnessAt ([] (Channel& c) { c.filter = 0.15f; }, 5000.0) < -30.0 && loudnessAt ([] (Channel& c) { c.filter = 0.15f; }, 60.0) > -2.0, "filter to the left keeps the bottom");
+    check (loudnessAt ([] (Channel& c) { c.filter = 0.85f; }, 60.0) < -30.0 && loudnessAt ([] (Channel& c) { c.filter = 0.85f; }, 9000.0) > -2.0, "filter to the right keeps the top");
+}
+
+void testSamples()
+{
+    auto own = std::make_shared<Sample>();
+    own->rate = 22050.0;
+    for (int i = 0; i < 22050; ++i)
+        own->left.push_back (0.5f * static_cast<float> (std::sin (2.0 * pi * 440.0 * i / 22050.0)));
+    Project p;
+    p.settings.on = { true, false, false, false };
+    p.settings.drumLoops[0].hits[kick][0] = Hit::accent;
+    p.samples[kick] = own;
+    std::weak_ptr<const Sample> watch = own;
+    own.reset();
+
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.play();
+    Sound s;
+    play (engine, s, 24000);
+    const auto hz = strongest (s.left, 48000.0, 4000, 16000, 200.0, 900.0);
+    check (std::abs (hz - 440.0) < 2.0, "your own sound plays at its own pitch, whatever its sample rate: " + std::to_string (hz));
+
+    p.samples[kick] = nullptr;
+    engine.set (p);
+    check (! watch.expired(), "a sound that's still playing is kept");
+    play (engine, s, 200000);
+    engine.set (p);
+    check (watch.expired(), "and freed by the interface once nothing plays it");
+
+    // A tried sound is heard without pressing play
+    Engine quiet;
+    quiet.prepare (48000.0);
+    quiet.tryDrum (snare);
+    Sound tried;
+    play (quiet, tried, 4800);
+    check (tried.peak() > 0.05f, "a drum can be tried while it's stopped");
+    quiet.tryNote (bassPart, 3);
+    Sound note;
+    play (quiet, note, 48000);
+    check (note.peak (0, 4800) > 0.05f, "and so can a note");
+}
+
+void testLead()
+{
+    for (int wave = 0; wave < LeadSound::numWaves; ++wave)
+    {
+        Project p;
+        p.settings.on = { false, false, true, false };
+        p.settings.bpm = 90.0f;
+        p.settings.noteLoops[leadPart][0][0].note = 0;
+        p.settings.lead = { wave, true, 0.5f, 1.0f };
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.play();
+        Sound s;
+        play (engine, s, 48000);
+        const auto at = [&s] (double hz) { return strength (s.left, hz, 48000.0, 6000, 24000); };
+        const auto chord = std::min ({ at (220.0), at (261.63), at (329.63), at (392.0) });
+        check (s.isFinite() && chord > 8.0 * at (233.08) && chord > 8.0 * at (277.18), "lead " + std::to_string (wave) + " plays A, C, E and G together");
+    }
+}
+
+void testSamplerChops()
+{
+    // Eight stretches, each louder than the one before
+    auto stairs = std::make_shared<Sample>();
+    for (int i = 0; i < 48000; ++i)
+        stairs->left.push_back (0.1f * static_cast<float> (1 + i / 6000) * (i % 48 < 24 ? 1.0f : -1.0f));
+    Project p;
+    p.samplerSound = stairs;
+    p.settings.on = { false, false, false, true };
+    p.settings.pump = 0.0f;
+    p.settings.volume = 0.6f;
+    p.settings.bpm = 90.0f; // 8000 samples a step
+    p.settings.sampler.chops = true;
+    for (std::size_t i = 0; i < 8; ++i)
+        p.settings.noteLoops[samplerPart][0][2 * i].note = static_cast<std::int8_t> (7 - i);
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.play();
+    Sound s;
+    play (engine, s, 128000);
+    auto right = true;
+    for (std::size_t i = 0; i < 8; ++i)
+    {
+        const auto level = s.peak (i * 16000 + 2000, i * 16000 + 4000);
+        const auto first = s.peak (2000, 4000);
+        right = right && std::abs (level / first - static_cast<float> (8 - i) / 8.0f) < 0.02f && (i == 0 || s.peak (i * 16000 + 7000, i * 16000 + 15000) < 1.0e-3f);
+    }
+    check (right, "chopping plays one eighth of a sound for each row, and stops there");
+}
+
+void testEchoFollowsTheTempo()
+{
+    auto p = clicks ({ 0 });
+    p.settings.channels[drumPart].echo = 1.0f;
+    auto burst = std::make_shared<Sample>();
+    burst->left.assign (40, 0.5f);
+    p.samples[clap] = burst;
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.play();
+    Sound s;
+    play (engine, s, 24000);
+    std::size_t loudest = 10000;
+    for (std::size_t i = 10000; i < s.left.size(); ++i)
+        if (std::abs (s.left[i]) > std::abs (s.left[loudest]))
+            loudest = i;
+    check (std::abs (s.left[loudest]) > 0.02f && std::abs (static_cast<int> (loudest) - 18000 - engine.latency()) < 100, "the echo comes three steps later: " + std::to_string (loudest));
+}
+
+void testSong()
+{
+    auto p = clicks ({ 0 });
+    p.settings.drumLoops[1].hits[clap][4] = Hit::accent;
+    p.settings.song[drumPart][0] = 0;
+    p.settings.song[drumPart][2] = 1;
+    check (lengthOf (p.settings.song) == 3, "a track ends after the last bar with something in it");
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.setMode (Engine::Mode::song);
+    engine.play();
+    Sound s;
+    const auto late = engine.latency();
+    play (engine, s, 96000 * 2 + 1000);
+    check (engine.currentBar().number == 2 && engine.currentBar().loops[drumPart] == 1, "the bar and its loops are shown");
+    play (engine, s, 96000 * 2);
+    check (onsets (s) == std::vector<int> { late, 96000 * 2 + 24000 + late }, "the track plays each bar's loop once");
+    check (! engine.isPlaying() && engine.currentStep() == -1 && engine.currentBar().number == 0, "and then stops and goes back to the start");
+
+    engine.seek (2);
+    Sound t;
+    play (engine, t, 256);
+    check (engine.currentBar().number == 2, "it can be moved while it's stopped");
+    engine.play();
+    play (engine, t, 50000);
+    check (onsets (t) == std::vector<int> { 256 + 24000 + late }, "and plays from there");
+    engine.stop();
+    play (engine, t, 256);
+    check (engine.currentBar().number == 2, "stopping stays in that bar");
+
+    engine.setMode (Engine::Mode::record);
+    engine.seek (0);
+    engine.play();
+    play (engine, t, 96000 + 1000);
+    check (engine.currentBar().number == 1 && engine.currentBar().loops[drumPart] == 0, "recording counts the bars while the chosen loops play");
+}
+
+void testShapes()
+{
+    for (int i = 0; i < 3; ++i)
+    {
+        const auto song = makeSong (i);
+        const auto phrases = phrasesOf (song);
+        std::string text;
+        for (const auto phrase : phrases)
+            text += ".IUCDO"[static_cast<std::size_t> (phrase)];
+        check (lengthOf (song) >= 19 * barsInPhrase && text.find ('D') != std::string::npos && text.find ('C') != std::string::npos,
+               std::string (shapes[static_cast<std::size_t> (i)].name) + ": " + text);
+    }
+    check (lengthOf (Settings::silence()) == 0 && phrasesOf (Settings::silence())[0] == Phrase::none, "an empty track has no length");
+    check (! (makeTemplate (0) == makeTemplate (1)) && ! (makeTemplate (1) == makeTemplate (2)), "templates differ");
+    Settings s, t;
+    surprise (s, bassPart, 1, 5);
+    surprise (t, bassPart, 1, 6);
+    check (! (s == t) && s.noteLoops[bassPart][0] == NoteLoop {}, "a surprise is new each time, and only changes its own loop");
+}
+
+void testLevels()
+{
+    for (int index = 0; index < static_cast<int> (templates.size()); ++index)
+        for (int loop = 0; loop < numLoops; ++loop)
+        {
+            auto p = everything (index);
+            p.settings.loop.fill (loop);
+            Engine engine;
+            engine.prepare (48000.0);
+            engine.set (p);
+            engine.play();
+            Sound s;
+            play (engine, s, 48000 * 6);
+            double sum = 0.0;
+            for (const auto x : s.left)
+                sum += static_cast<double> (x) * static_cast<double> (x);
+            const auto db = 10.0 * std::log10 (sum / static_cast<double> (s.left.size()));
+            std::printf ("     %s, loop %d: peak %.2f, average %.1f dB, drums %.2f, bass %.2f, lead %.2f, sampler %.2f\n", templates[static_cast<std::size_t> (index)].name, loop,
+                         static_cast<double> (s.peak()), db, static_cast<double> (engine.takePeak (drumPart)), static_cast<double> (engine.takePeak (bassPart)),
+                         static_cast<double> (engine.takePeak (leadPart)), static_cast<double> (engine.takePeak (samplerPart)));
+            check (s.isFinite() && s.peak() > 0.4f && db > -20.0 && db < -9.0, "is at a sensible level");
+        }
+}
+} // namespace
+
+int main (int argc, char* argv[])
+{
+    // Without a name they all run. CMake runs each by its own, side by side.
+    const std::pair<const char*, void (*)()> tests[] = {
+        { "kits", testKits }, { "timing", testTiming }, { "blocks", testBlockSizes }, { "loops", testLoopsWaitForTheBar }, { "bass", testBass },
+        { "extremes", testExtremes }, { "tone", testTone }, { "samples", testSamples }, { "lead", testLead }, { "chops", testSamplerChops },
+        { "echo", testEchoFollowsTheTempo }, { "song", testSong }, { "shapes", testShapes }, { "levels", testLevels }
+    };
+    int found = 0;
+    for (const auto& [name, test] : tests)
+        if (argc < 2 || std::string (argv[1]) == name)
+        {
+            test();
+            ++found;
+        }
+    check (found > 0, "there are tests to run");
+    std::printf (failures == 0 ? "all passed\n" : "%d failed\n", failures);
+    return failures == 0 ? 0 : 1;
+}

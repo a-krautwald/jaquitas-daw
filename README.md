@@ -1,0 +1,66 @@
+# Jaquitas
+
+![The controller: the track at the top, a jog wheel, and a channel each for drums, bass, lead and sampler](docs/screenshots/controller.png)
+
+A music studio for making classic house on Windows, for people who know their way around a DJ controller but not around studio software.
+
+**[Download Jaquitas for Windows](https://github.com/a-krautwald/jaquitas-daw/releases/latest)** (64-bit Windows 10 or later). Get the file ending in `windows-x64.zip`, extract it, and open **Jaquitas.exe**. There's nothing to install. The app isn't signed, so Windows may say that it protected your PC: choose **More info**, then **Run anyway**.
+
+This is an early prototype.
+
+## Making a track
+
+**New** starts from a template and goes through it one step at a time: beat, bass, lead, sample, shape, finish. You can leave at any point and carry on at the controller.
+
+- **Pads** choose the loop that a channel plays. It comes in at the next bar, and pressing the lit pad turns the channel off.
+- **High, Mid, Low, Filter** and the **fader** work as they do on a DJ mixer. **Pump** ducks everything but the drums at each kick.
+- **Edit** opens the machine behind a channel. Click or drag to light up steps. Right-click for an accent.
+- **Loops** and **Track** choose what Play plays: the pads, or the track at the top.
+- **Record** writes what you play with the pads into the track, bar by bar, from where you are. You can also click blocks in and out by hand.
+- **Save as a WAV** writes the whole track, or a number of bars of the loops, to `Music\Jaquitas`, at 44.1 kHz and 24 bits.
+
+Every note is in A minor, so none of them can be wrong. Double-click a knob to reset it.
+
+| Key | Action |
+| --- | --- |
+| Space | Play or stop |
+| Home | Back to the start of the track |
+| Ctrl+Z, Ctrl+Y | Undo, redo |
+| Ctrl+S, Ctrl+O | Save, open |
+| Esc | Close the machine |
+
+![The drum machine behind the first channel](docs/screenshots/drums.png)
+
+### Your own sounds
+
+**Load** next to a drum, or **Load a sound** in the sampler, takes WAV, AIFF, MP3, FLAC and Ogg files, up to 20 seconds of each. You can also drop a file onto the machine. They're stored in the project, so one `.jaquitas` file has everything. In the sampler, **Chops** cuts the sound into eight and puts one on each row.
+
+The drums and the built-in voice are generated from scratch in code. There are no recordings of the original machines in them.
+
+## Good to know
+
+- Nothing gets lost: the app opens with whatever was there when it closed, saved or not.
+- If you hear nothing, press **Sound** and choose your speakers or headphones.
+- At the start it asks GitHub whether there's a newer version. Nothing about you or your music is sent.
+
+## Building
+
+Needs CMake 3.22 and a C++20 compiler, which on Windows is Visual Studio 2022 or later with the C++ workload. JUCE is downloaded.
+
+```
+cmake -S . -B build
+cmake --build build --config Release
+ctest --test-dir build -C Release
+```
+
+- `src/engine` makes the sound, and depends on neither JUCE nor the interface.
+- `src/app/Studio` is everything a person can do to a project, without a window.
+- The rest of `src/app` is the interface.
+
+`ui_snapshot <folder>` draws every screen to PNG files.
+
+A version is published when its number in `CMakeLists.txt` reaches `main` along with notes in `docs/releases`.
+
+## Licence
+
+[AGPLv3](LICENSE), as [JUCE](https://juce.com) is. The echo, reverb, filters and updater come from [Guitar Rack](https://github.com/a-krautwald/guitar-rack). The lettering is [Barlow Condensed](assets/fonts/BarlowCondensed-OFL.txt).
