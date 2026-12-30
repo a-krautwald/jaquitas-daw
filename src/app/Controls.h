@@ -17,9 +17,13 @@ public:
     void refresh();
     void setLook (const look::Knob&, juce::Colour lettering);
     void paint (juce::Graphics&) override;
+    void parentHierarchyChanged() override;
+
+    /** Called when it's let go, to hear what it did. */
+    std::function<void()> onTry;
 
 private:
-    void setUp (const juce::String& name, const juce::String& help);
+    void setUp (const juce::String& name, const parts::Knob&);
 
     Studio& studio;
     Value value;
@@ -127,11 +131,14 @@ private:
 class Switch final : public juce::Component
 {
 public:
-    Switch (const juce::StringArray& names, juce::Colour);
+    Switch (const juce::StringArray& names, juce::Colour, int perRow = 0);
     void choose (int);
     void resized() override;
     std::function<void (int)> onChoose;
     juce::OwnedArray<juce::TextButton> buttons;
+
+private:
+    const int perRow;
 };
 
 /** A column of lights for how loud a channel is. */

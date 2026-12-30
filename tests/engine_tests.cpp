@@ -256,6 +256,170 @@ void testBass()
     }
 }
 
+/** One long note of a synth at 90 bpm, on its own. A note low on the first step, and nothing else. */
+Project oneNote (Part part)
+{
+    Project p;
+    p.settings.on = {};
+    p.settings.on[part] = true;
+    p.settings.bpm = 90.0f; // 8000 samples a step
+    p.settings.pump = 0.0f;
+    p.settings.noteLoops[part][0][0].note = 0;
+    p.settings.lead.chords = false;
+    return p;
+}
+
+Sound render (const Project& p, int samples)
+{
+    Engine engine;
+    engine.prepare (48000.0);
+    engine.set (p);
+    engine.play();
+    Sound s;
+    play (engine, s, samples);
+    return s;
+}
+
+void testWaves()
+{
+    for (int wave = 0; wave < BassSound::numWaves; ++wave)
+        for (int octave = -1; octave <= 1; ++octave)
+        {
+            auto p = oneNote (bassPart);
+            p.settings.bass = { wave, 0.7f, 0.1f, 0.2f, 1.0f, octave };
+            const auto wanted = 55.0 * std::exp2 (octave);
+            const auto s = render (p, 48000);
+            const auto found = strongest (s.left, 48000.0, 8000, 32000, 0.8 * wanted, 1.2 * wanted);
+            check (std::abs (found / wanted - 1.0) < 0.01, "bass wave " + std::to_string (wave) + " is in tune: " + std::to_string (found));
+            check (strength (s.left, wanted * 60.5, 48000.0, 8000, 32000) < 0.001 * strength (s.left, wanted, 48000.0, 8000, 32000), "and clean between its overtones");
+        }
+    for (int wave = 0; wave < LeadSound::numWaves; ++wave)
+        for (int octave = -1; octave <= 1; ++octave)
+        {
+            auto p = oneNote (leadPart);
+            p.settings.lead = { wave, false, 0.5f, 1.0f, octave };
+            const auto wanted = 440.0 * std::exp2 (octave);
+            const auto s = render (p, 48000);
+            const auto found = strongest (s.left, 48000.0, 4000, 24000, 0.8 * wanted, 1.2 * wanted);
+            check (std::abs (found / wanted - 1.0) < 0.008, "lead wave " + std::to_string (wave) + " is in tune: " + std::to_string (found));
+            p.settings.lead.fat = 0.0f;
+            const auto thin = render (p, 48000);
+            check (strength (thin.left, wanted * 7.5, 48000.0, 4000, 24000) < 0.002 * strength (thin.left, wanted, 48000.0, 4000, 24000), "and clean between its overtones");
+        }
+}
+
+void testEnvelope()
+{
+    for (const auto part : { bassPart, leadPart })
+    {
+        const auto name = std::string (part == bassPart ? "bass: " : "lead: ");
+        const auto with = [part] (float attack, float length, float sustain, float release)
+        {
+            auto p = oneNote (part);
+            const auto put = [&] (auto& s) { s.attack = attack; s.length = length; s.sustain = sustain; s.release = release; };
+            put (p.settings.bass);
+            put (p.settings.lead);
+            return render (p, 96000);
+        };
+        const auto pluck = with (0.0f, 0.0f, 0.0f, 0.0f), swell = with (0.7f, 0.5f, 0.5f, 0.3f), held = with (0.0f, 0.0f, 1.0f, 0.0f), ringing = with (0.0f, 0.0f, 1.0f, 1.0f);
+        const auto top = pluck.peak();
+        check (pluck.peak (0, 2400) > 0.9f * top && pluck.peak (24000, 30000) < 0.02f * top, name + "a short pluck starts at once and is soon gone");
+        check (swell.peak (0, 1500) < 0.2f * swell.peak() && swell.peak (18000, 26000) > 0.6f * swell.peak(), name + "an attack swells up, and gets to the top");
+        check (held.peak (6000, 7800) > 0.4f * held.peak() && held.peak (12000, 16000) < 0.02f * held.peak(), name + "sustain holds the note for its step, and then lets go");
+        check (ringing.peak (20000, 26000) > 0.25f * ringing.peak(), name + "a long release lets it ring on");
+
+        // Changing it all while it sounds must not click.
+        auto p = oneNote (part);
+        p.settings.bass.sustain = p.settings.lead.sustain = 1.0f;
+        p.settings.bass.release = p.settings.lead.release = 1.0f;
+        p.settings.bass.brightness = p.settings.bass.squelch = p.settings.bass.bite = 0.0f;
+        p.settings.lead.wave = LeadSound::triangle;
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.play();
+        Sound s;
+        play (engine, s, 10000);
+        const auto jump = [&s] (std::size_t from, std::size_t to)
+        {
+            auto most = 0.0f;
+            for (auto i = from; i < to; ++i)
+                most = std::max (most, std::abs (s.left[i] - 2.0f * s.left[i - 1] + s.left[i - 2]));
+            return most;
+        };
+        const auto before = jump (4000, 9900);
+        p.settings.bass.sustain = p.settings.lead.sustain = 0.4f;
+        engine.set (p);
+        play (engine, s, 4000);
+        check (jump (9950, 14000) < 2.0f * before, name + "turning the sustain doesn't click");
+    }
+}
+
+void testStages()
+{
+    for (const auto part : { bassPart, leadPart })
+    {
+        const auto name = std::string (part == bassPart ? "bass: " : "lead: ");
+        auto p = oneNote (part);
+        p.settings.bass = { BassSound::triangle, 0.6f, 0.0f, 0.0f, 1.0f };
+        p.settings.lead = { LeadSound::triangle, false, 0.6f, 1.0f };
+        p.settings.lead.fat = 0.0f;
+        const auto hz = part == bassPart ? 55.0 : 440.0;
+        const auto clean = render (p, 48000);
+        const auto energy = [] (const std::vector<float>& x)
+        {
+            double sum = 0.0;
+            for (const auto v : x)
+                sum += static_cast<double> (v) * static_cast<double> (v);
+            return std::sqrt (sum / static_cast<double> (x.size()));
+        };
+        for (const auto amount : { 0.1f, 0.5f, 1.0f })
+        {
+            p.settings.bass.drive = p.settings.lead.drive = amount;
+            const auto driven = render (p, 48000);
+            const auto louder = 20.0 * std::log10 (energy (driven.left) / energy (clean.left));
+            const auto overtones = [hz] (const Sound& s)
+            {
+                const auto at = [&] (double times) { return strength (s.left, times * hz, 48000.0, 4000, 24000); };
+                return (at (3.0) + at (5.0) + at (7.0)) / at (1.0);
+            };
+            check (driven.isFinite() && std::abs (louder) < 9.0, name + "drive at " + std::to_string (amount) + " changes the level by " + std::to_string (louder) + " dB");
+            if (amount > 0.9f)
+                check (overtones (driven) > 1.5 * overtones (clean), "and adds overtones: " + std::to_string (overtones (clean)) + " to " + std::to_string (overtones (driven)));
+            check (strength (driven.left, 7.5 * hz, 48000.0, 4000, 24000) < 0.004 * strength (driven.left, hz, 48000.0, 4000, 24000), "but nothing between them");
+        }
+        p.settings.bass.drive = p.settings.lead.drive = 0.0f;
+        p.settings.bass.chorus = p.settings.lead.chorus = 1.0f;
+        p.settings.bass.wave = BassSound::saw;
+        p.settings.lead.wave = LeadSound::saw;
+        const auto wide = render (p, 48000);
+        std::vector<float> sides;
+        for (std::size_t i = 0; i < wide.left.size(); ++i)
+            sides.push_back (wide.left[i] - wide.right[i]);
+        check (wide.isFinite() && energy (sides) > 0.08 * energy (wide.left), name + "chorus makes it wide: " + std::to_string (energy (sides) / energy (wide.left)));
+        if (part == bassPart)
+            check (strength (sides, hz, 48000.0, 4000, 24000) < 0.35 * strength (wide.left, hz, 48000.0, 4000, 24000), "but the bottom stays in the middle");
+    }
+}
+
+void testDrumPitch()
+{
+    auto tone = std::make_shared<Sample>();
+    for (int i = 0; i < 48000; ++i)
+        tone->left.push_back (0.5f * static_cast<float> (std::sin (2.0 * pi * 400.0 * i / 48000.0)));
+    const auto pitch = [&tone] (float own, float kit)
+    {
+        auto p = clicks ({ 0 });
+        p.samples[clap] = tone;
+        p.settings.drums[clap].tune = own;
+        p.settings.drumPitch = kit;
+        return strongest (render (p, 20000).left, 48000.0, 2000, 12000, 90.0, 1700.0);
+    };
+    check (std::abs (pitch (0.5f, 0.5f) - 400.0) < 3.0, "a drum plays as it is with its pitch in the middle");
+    check (std::abs (pitch (1.0f, 0.5f) - 800.0) < 6.0 && std::abs (pitch (0.0f, 0.5f) - 200.0) < 2.0, "and an octave up or down at the ends");
+    check (std::abs (pitch (0.5f, 1.0f) - 800.0) < 6.0 && std::abs (pitch (0.25f, 0.25f) - 200.0) < 2.0, "the pitch of the kit comes on top");
+}
+
 void testExtremes()
 {
     for (const auto rate : { 44100.0, 192000.0 })
@@ -269,10 +433,12 @@ void testExtremes()
             s.swing = s.pump = knob;
             for (auto& d : s.drums)
                 d = { 1.0f, knob, knob };
+            s.drumPitch = knob;
             for (auto& c : s.channels)
                 c = { 1.0f, knob, knob, knob, knob > 0.5f ? 0.5f : 0.0f, knob, knob };
-            s.bass = { 1, knob, knob, knob, knob };
-            s.lead = { knob > 0.5f ? 1 : 0, true, knob, knob };
+            const auto octave = knob > 0.5f ? 1 : -1;
+            s.bass = { BassSound::saw, knob, knob, knob, knob, octave, knob, knob, knob, knob, knob, knob, knob, knob };
+            s.lead = { knob > 0.5f ? LeadSound::organ : LeadSound::saw, true, knob, knob, octave, knob, knob, knob, knob, knob, knob, knob, knob, knob };
             s.sampler = { knob > 0.5f, knob, knob, knob };
             Engine engine;
             engine.prepare (rate);
@@ -520,7 +686,7 @@ int main (int argc, char* argv[])
 {
     // Without a name they all run. CMake runs each by its own, side by side.
     const std::pair<const char*, void (*)()> tests[] = {
-        { "kits", testKits }, { "timing", testTiming }, { "blocks", testBlockSizes }, { "loops", testLoopsWaitForTheBar }, { "bass", testBass },
+        { "kits", testKits }, { "timing", testTiming }, { "blocks", testBlockSizes }, { "loops", testLoopsWaitForTheBar }, { "bass", testBass }, { "waves", testWaves }, { "envelope", testEnvelope }, { "stages", testStages }, { "pitch", testDrumPitch },
         { "extremes", testExtremes }, { "tone", testTone }, { "samples", testSamples }, { "lead", testLead }, { "chops", testSamplerChops },
         { "echo", testEchoFollowsTheTempo }, { "song", testSong }, { "shapes", testShapes }, { "levels", testLevels }
     };

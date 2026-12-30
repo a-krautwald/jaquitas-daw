@@ -29,6 +29,10 @@ MachineView::MachineView (Studio& s, house::Part p)
     for (const auto& k : parts::knobsOf (part))
         addAndMakeVisible (knobs.add (new Control (studio, k, machine().knob, machine().lettering)));
 
+    if (part == house::bassPart || part == house::leadPart)
+        for (auto* k : knobs)
+            k->onTry = [this] { studio.engine.tryNote (part, 0); };
+
     grid.begin = [this] { studio.beginChange(); };
     if (part == house::drumPart)
         setUpDrums();
@@ -44,7 +48,7 @@ MachineView::MachineView (Studio& s, house::Part p)
         addAndMakeVisible (*display);
     }
 
-    for (auto* c : std::initializer_list<juce::Component*> { &grid, &loops, &surprise, &clear, kinds.get(), modes.get() })
+    for (auto* c : std::initializer_list<juce::Component*> { &grid, &loops, &surprise, &clear, kinds.get(), modes.get(), pages.get() })
         if (c != nullptr)
             addAndMakeVisible (c);
     for (auto* c : getChildren())
@@ -91,14 +95,15 @@ void MachineView::setUpDrums()
         };
         addAndMakeVisible (name);
         addAndMakeVisible (loader);
-        const auto add = [&] (const char* knob, Control::Value value)
+        const auto add = [&] (const char* knob, Control::Value value, bool isPitch = false)
         {
             const auto help = juce::String (knob) + " of the " + juce::String (house::nameOf (house::kit909, drum)).toLowerCase();
-            auto* c = rowKnobs.add (new Control (studio, { knob, help, std::move (value) }, machine().knob, ink, false));
+            auto* c = rowKnobs.add (new Control (studio, { knob, help, std::move (value), isPitch }, machine().knob, ink, false));
+            c->onTry = [this, drum] { studio.engine.tryDrum (drum); };
             addAndMakeVisible (c);
         };
         add ("Volume", [row] (Settings& v) -> float& { return v.drums[row].level; });
-        add ("Tuning", [row] (Settings& v) -> float& { return v.drums[row].tune; });
+        add ("Pitch", [row] (Settings& v) -> float& { return v.drums[row].tune; }, true);
         add ("Length", [row] (Settings& v) -> float& { return v.drums[row].length; });
     }
 }
@@ -106,15 +111,16 @@ void MachineView::setUpDrums()
 void MachineView::setUpNotes()
 {
     const auto p = static_cast<std::size_t> (part);
-    if (part == house::bassPart)
+    if (part != house::samplerPart)
     {
-        kinds = std::make_unique<Switch> (juce::StringArray { "Deep", "Acid" }, parts::of (part).light);
-        kinds->onChoose = [this] (int wave) { change ([wave] (Settings& v) { v.bass.wave = wave; }); };
+        pages = std::make_unique<Switch> (juce::StringArray { "Steps", "Sound" }, parts::of (part).light);
+        pages->onChoose = [this] (int page) { showPanel (page == 1); };
+        panel = std::make_unique<SoundPanel> (studio, part, machine());
+        addChildComponent (*panel);
+        pages->choose (0);
     }
     if (part == house::leadPart)
     {
-        kinds = std::make_unique<Switch> (juce::StringArray { "Stab", "Organ", "Keys" }, parts::of (part).light);
-        kinds->onChoose = [this] (int wave) { change ([wave] (Settings& v) { v.lead.wave = wave; }); };
         modes = std::make_unique<Switch> (juce::StringArray { "Notes", "Chords" }, parts::of (part).light);
         modes->onChoose = [this] (int mode) { change ([mode] (Settings& v) { v.lead.chords = mode == 1; }); };
     }
@@ -170,6 +176,19 @@ void MachineView::setUpNotes()
     }
 }
 
+void MachineView::showPanel (bool isShown)
+{
+    pages->choose (isShown ? 1 : 0);
+    panel->setVisible (isShown);
+    grid.setVisible (! isShown);
+    for (auto* n : names)
+        n->setVisible (! isShown);
+    for (auto* k : knobs) // they're all on the panel too
+        k->setVisible (! isShown);
+    backdrop.repaint();
+    refresh();
+}
+
 void MachineView::showSamples()
 {
     const auto& s = studio.settings();
@@ -202,7 +221,7 @@ void MachineView::refresh()
     const auto& s = studio.settings();
     loops.choose (loop());
     if (kinds != nullptr)
-        kinds->choose (part == house::drumPart ? s.kit : part == house::bassPart ? s.bass.wave : s.lead.wave);
+        kinds->choose (s.kit);
     if (modes != nullptr)
         modes->choose ((part == house::leadPart ? s.lead.chords : s.sampler.chops) ? 1 : 0);
     dress();
@@ -214,6 +233,8 @@ void MachineView::refresh()
     grid.refresh (isHeard ? studio.engine.currentStep() : -1);
     if (display != nullptr)
         display->refresh();
+    if (panel != nullptr && panel->isVisible())
+        panel->refresh();
 }
 
 //==============================================================================
@@ -279,16 +300,19 @@ void MachineView::paintBackdrop (juce::Graphics& g) const
     const auto over = [&g] (const juce::Component& c, const char* text) { g.drawText (text, c.getBounds().translated (0, -17).withHeight (16).expanded (10, 0), juce::Justification::centred, false); };
     over (loops, "LOOP");
     if (kinds != nullptr)
-        over (*kinds, part == house::drumPart ? "KIT" : "SOUND");
+        over (*kinds, "KIT");
+    if (pages != nullptr)
+        over (*pages, "SHOWS");
     if (modes != nullptr)
         over (*modes, "PLAYS");
     if (part == house::drumPart)
         for (int i = 0; i < 3; ++i)
-            over (*rowKnobs[i], std::array { "LEVEL", "TUNE", "LENGTH" }[static_cast<std::size_t> (i)]);
+            over (*rowKnobs[i], std::array { "LEVEL", "PITCH", "LENGTH" }[static_cast<std::size_t> (i)]);
 
     // A shallow tray for the keys
     g.setColour (juce::Colours::black.withAlpha (m.lettering.getPerceivedBrightness() > 0.5f ? 0.26f : 0.10f));
-    g.fillRoundedRectangle (grid.getBounds().withTrimmedTop (StepGrid::lightsHeight).toFloat().expanded (6.0f), 5.0f);
+    if (grid.isVisible())
+        g.fillRoundedRectangle (grid.getBounds().withTrimmedTop (StepGrid::lightsHeight).toFloat().expanded (6.0f), 5.0f);
     if (display != nullptr)
         drawGlass (g, display->getBounds().toFloat(), 3.0f);
     if (! m.hasWood)
@@ -366,6 +390,7 @@ void MachineView::resized()
         header.removeFromLeft (16);
     };
     place (kinds.get(), 58);
+    place (pages.get(), 62);
     place (modes.get(), 62);
     if (display != nullptr)
     {
@@ -380,6 +405,8 @@ void MachineView::resized()
         k->setBounds (header.removeFromLeft (each).reduced (2, 0).withTrimmedBottom (2));
 
     r.removeFromTop (part == house::drumPart ? 16 : 14);
+    if (panel != nullptr)
+        panel->setBounds (r);
     auto left = r.removeFromLeft (nameWidth), end = r.removeFromRight (part == house::drumPart ? 3 * rowKnobWidth + loadWidth + 18 : 0);
     grid.setBounds (r);
     for (int row = 0; row < names.size(); ++row)

@@ -87,6 +87,7 @@ Project deepHouse()
                               notes ("0..0..3...4..3..", "a.....a...a.....") };
     s.bass = { 0, 0.3f, 0.2f, 0.35f, 0.6f };
     s.lead = { LeadSound::keys, true, 0.35f, 0.55f };
+    s.lead.chorus = 0.5f;
     s.channels[leadPart].room = 0.45f;
     s.song = makeSong (1);
     return project;
@@ -103,7 +104,8 @@ Project acidHouse()
                               notes ("0000700037000060", "a...b...ss..a.s."),
                               notes ("0..0...0..3....."),
                               notes ("0770407007306767", "ab.s.a.b..s.a.bs") };
-    s.bass = { 1, 0.28f, 0.8f, 0.6f, 0.3f };
+    s.bass = { BassSound::saw, 0.28f, 0.8f, 0.6f, 0.3f };
+    s.bass.drive = 0.35f;
     s.lead = { LeadSound::organ, true, 0.5f, 0.2f };
     s.channels[bassPart].echo = 0.12f;
     s.pump = 0.3f;
@@ -157,6 +159,7 @@ Project discoHouse()
                               notes ("0.00.0.03.33.4.4", "a.......a.......") };
     s.bass = { 0, 0.5f, 0.2f, 0.45f, 0.35f };
     s.lead = { LeadSound::keys, true, 0.65f, 0.3f };
+    s.lead.chorus = 0.35f;
     s.song = makeSong (0);
     return project;
 }

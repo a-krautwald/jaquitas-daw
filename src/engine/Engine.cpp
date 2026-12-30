@@ -32,7 +32,10 @@ void Engine::prepare (double sampleRate)
     takeChanges();
     bass.prepare (rate);
     bass.set (settings.bass);
+    bassStages.prepare (rate, 0.35);
     lead.prepare (rate);
+    lead.set (settings.lead);
+    leadStages.prepare (rate, 0.14);
     echo.prepare (rate);
     room.prepare (rate);
     updateEffects();
@@ -143,7 +146,7 @@ void Engine::hit (Drum drum, float velocity)
 {
     const auto index = static_cast<std::size_t> (drum);
     const auto& sound = settings.drums[index];
-    drumVoices[index].play (sounds.drums[index], { velocity, 24.0f * (sound.tune - 0.5f), sound.length }, rate);
+    drumVoices[index].play (sounds.drums[index], { velocity, semitonesOf (sound.tune) + semitonesOf (settings.drumPitch), sound.length }, rate);
 
     // It's the same pair of cymbals, so closing them ends the open sound.
     if (drum == closedHat)
@@ -161,16 +164,17 @@ void Engine::playNote (Part part, const NoteStep& note)
 {
     if (note.note < 0 || note.note >= numNotes)
         return;
+    const auto held = static_cast<int> (15.0 / static_cast<double> (settings.bpm) * rate); // a step
     if (part == bassPart)
-        bass.play (note);
+        bass.play (note, held);
     else if (part == leadPart)
-        lead.play (note);
+        lead.play (note, held);
     else if (part == samplerPart)
     {
         const auto& s = settings.sampler;
         Playback p;
         p.velocity = note.accent ? 1.0f : 0.8f;
-        p.semitones = std::round (24.0f * (s.pitch - 0.5f));
+        p.semitones = std::round (semitonesOf (s.pitch));
         p.length = s.length;
         p.from = 0.95f * s.start;
         if (s.chops)
@@ -319,8 +323,8 @@ void Engine::process (float* left, float* right, int numSamples)
             parts[drumPart].right += drumLevels[i] * (1.0f + pan[i]) * sound.right;
         }
         const auto low = bass.next();
-        parts[bassPart] = { low, low };
-        parts[leadPart] = lead.next();
+        parts[bassPart] = bassStages.process ({ low, low }, settings.bass.drive, settings.bass.chorus);
+        parts[leadPart] = leadStages.process (lead.next(), settings.lead.drive, settings.lead.chorus);
         parts[samplerPart] = sampler.next();
 
         move (volume, wantedVolume);

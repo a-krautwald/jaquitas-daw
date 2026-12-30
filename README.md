@@ -13,6 +13,8 @@ This is an early prototype.
 It opens on an empty drum machine. Light up some steps, press Play, and go on to the bass, the lead and the sampler with the buttons above. The display at the top left has five sample projects to listen to and take apart.
 
 - **Drums, Bass, Lead** and **Sampler** open a machine each. Click or drag to light up steps, and right-click for an accent. The drum machine changes its looks along with its kit.
+- **Pitch** goes an octave down or up, for each drum and for the whole kit.
+- **Sound**, on the bass and the lead, swaps the steps for the rest of the synth: its waves, filter, envelope, drive and chorus. When nothing is playing, you hear a note as you let go of a knob.
 - **Mixer** has a channel for each of them, with four pads for its loops.
 - **Pads** choose the loop that a channel plays. It comes in at the next bar, and pressing the lit pad turns the channel off.
 - **High, Mid, Low, Filter** and the **fader** work as they do on a DJ mixer. **Pump** ducks everything but the drums at each kick.
@@ -31,6 +33,8 @@ Every note is in A minor, so none of them can be wrong. Double-click a knob to r
 | Esc | Back to the mixer |
 
 ![The drum machine with its 808 kit](docs/screenshots/drums.png)
+
+![The sound page of the lead: wave, filter, envelope and effects](docs/screenshots/sound.png)
 
 ### Your own sounds
 

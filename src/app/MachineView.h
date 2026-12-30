@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Controls.h"
+#include "SoundPanel.h"
 
 /** The machine behind one channel, where its loops and its sound are made. One is open at a time. */
 class MachineView final : public juce::Component,
@@ -23,7 +23,10 @@ public:
     Switch loops;
     juce::TextButton surprise { "Surprise me" }, clear { "Clear" }, load { "Load a sound" }, original { "Built-in" };
     juce::OwnedArray<juce::TextButton> names, loads;
-    std::unique_ptr<Switch> kinds, modes;
+    std::unique_ptr<Switch> kinds, modes, pages;
+    std::unique_ptr<SoundPanel> panel; // the second page of a synth
+    /** The steps, or the sound. */
+    void showPanel (bool);
 
 private:
     int loop() const { return studio.settings().loop[static_cast<std::size_t> (part)]; }

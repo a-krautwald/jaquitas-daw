@@ -68,7 +68,9 @@ void testProjectFiles()
     s.swing = 0.123f;
     s.on = { true, false, true, false };
     s.loop = { 3, 2, 1, 0 };
-    s.lead = { house::LeadSound::keys, false, 0.9f, 0.8f };
+    s.lead = { house::LeadSound::triangle, false, 0.9f, 0.8f, 1, 0.11f, 0.12f, 0.13f, 0.14f, 0.15f, 0.16f, 0.17f, 0.18f, 0.19f };
+    s.bass = { house::BassSound::square, 0.21f, 0.22f, 0.23f, 0.24f, -1, 0.25f, 0.26f, 0.27f, 0.28f, 0.29f, 0.31f, 0.32f, 0.33f };
+    s.drumPitch = 0.41f;
     s.sampler = { true, 0.25f, 0.1f, 0.6f };
     s.channels[2] = { 0.1f, 0.2f, 0.3f, 0.4f, 0.6f, 0.7f, 0.8f };
     s.drums[3] = { 0.11f, 0.22f, 0.33f };
@@ -130,11 +132,15 @@ void testProjectFiles()
         out.flush();
         return projectfile::load (loaded, odd);
     };
-    check (withJson ("{\"format\": 2}").getErrorMessage().contains ("newer version"), "a project from a newer version says so");
+    check (withJson ("{\"format\": 3}").getErrorMessage().contains ("newer version"), "a project from a newer version says so");
     check (withJson (R"({"format": 1, "bpm": 1e30, "swing": -4, "kit": "606", "parts": {"bass": {"loop": 99, "loops": [{"notes": "99zz"}], "song": "9123"}}})").wasOk()
                && juce::exactlyEqual (loaded.settings.bpm, house::Settings::fastest) && juce::exactlyEqual (loaded.settings.swing, 0.0f) && loaded.settings.loop[1] == 3
                && loaded.settings.noteLoops[1][0][0].note == -1 && loaded.settings.song[1][0] == -1 && loaded.settings.song[1][1] == 1,
            "values that make no sense are put right");
+    check (withJson (R"({"format": 1, "bass": {"wave": "acid", "brightness": 0.28, "squelch": 0.8, "bite": 0.6, "length": 0.3}, "lead": {"wave": "stab", "chords": true, "tone": 0.4, "length": 0.2}})").wasOk()
+               && loaded.settings.bass == house::BassSound { house::BassSound::saw, 0.28f, 0.8f, 0.6f, 0.3f } && loaded.settings.lead == house::LeadSound { house::LeadSound::saw, true, 0.4f, 0.2f }
+               && juce::exactlyEqual (loaded.settings.drumPitch, 0.5f),
+           "a project from 0.1.0 opens with the new knobs where they change nothing");
     const auto text = scratch.folder.getChildFile ("notes.wav");
     text.replaceWithText ("this isn't a sound");
     house::SamplePtr none;
@@ -320,6 +326,30 @@ void testWindow()
     click (bass, bass.cell (9, 7).getCentre(), false);
     const auto& line = studio.settings().noteLoops[house::bassPart][static_cast<std::size_t> (studio.settings().loop[1])];
     check (line[0].note == 0 && line[4].note == 5 && line[4].accent && line[7] == house::NoteStep {}, "one note a step, with accents only where there's a note");
+
+    for (const auto synth : { house::bassPart, house::leadPart })
+    {
+        window.openMachine (synth);
+        auto& m = *window.machine;
+        m.pages->onChoose (1);
+        check (m.panel->isVisible() && ! m.grid.isVisible(), "the sound page takes the place of the steps");
+        const auto same = [&studio] { return studio.settings(); };
+        for (int i = 0; i < m.panel->waves->buttons.size(); ++i)
+        {
+            m.panel->waves->onChoose (i);
+            window.refresh();
+            check (m.panel->waves->buttons[i]->getToggleState(), "wave " + juce::String (i + 1) + " lights up when it's chosen");
+        }
+        for (auto& section : m.panel->controls)
+            for (auto* knob : section)
+            {
+                const auto old = same();
+                knob->setValue (knob->getValue() > 0.5 ? 0.1 : 0.9, juce::sendNotificationSync);
+                check (! (same() == old), knob->getTitle() + " does something");
+            }
+        m.pages->onChoose (0);
+        check (! m.panel->isVisible() && m.grid.isVisible(), "and the steps come back");
+    }
 
     const auto part = static_cast<std::size_t> (house::samplerPart);
     studio.change ([part] (house::Settings& s) { s.song = house::Settings::silence(); s.loop[part] = 2; });

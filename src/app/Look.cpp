@@ -273,6 +273,8 @@ Theme::Theme()
     setColour (juce::PopupMenu::highlightedTextColourId, ink);
     setColour (juce::TooltipWindow::backgroundColourId, juce::Colour (0xfff3efe4));
     setColour (juce::TooltipWindow::textColourId, ink);
+    setColour (juce::BubbleComponent::backgroundColourId, juce::Colour (0xfff3efe4));
+    setColour (juce::BubbleComponent::outlineColourId, ink);
 }
 
 void Theme::drawButtonBackground (juce::Graphics& g, juce::Button& b, const juce::Colour& colour, bool highlighted, bool isDown)
@@ -309,6 +311,7 @@ void Theme::drawButtonText (juce::Graphics& g, juce::TextButton& b, bool, bool i
     g.drawFittedText (b.getButtonText(), b.getLocalBounds().reduced (5, 2).translated (0, isDown ? 1 : 0), juce::Justification::centred, b.getHeight() > 50 ? 2 : 1, 0.75f);
 }
 
+juce::Font Theme::getSliderPopupFont (juce::Slider&) { return font (18.0f); }
 juce::Font Theme::getPopupMenuFont() { return font (19.0f); }
 juce::Font Theme::getTextButtonFont (juce::TextButton&, int height) { return font (juce::jlimit (14.0f, 18.0f, static_cast<float> (height) * 0.5f)).withExtraKerningFactor (0.03f); }
 

@@ -35,6 +35,9 @@ struct NoteStep
 
 using NoteLoop = std::array<NoteStep, numSteps>;
 
+/** Pitch knobs reach an octave to either side. */
+constexpr float semitonesOf (float knob) { return 24.0f * (knob - 0.5f); }
+
 /** Knobs go from 0 to 1. */
 struct DrumSound
 {
@@ -44,17 +47,28 @@ struct DrumSound
 
 struct BassSound
 {
-    int wave = 0; // 0: deep, 1: acid
+    enum Wave { deep, saw, square, triangle, numWaves };
+    int wave = deep;
     float brightness = 0.4f, squelch = 0.35f, bite = 0.5f, length = 0.4f;
+    int octave = 0; // from -1 to 1
+    float sub = 0.0f, fat = 0.0f;
+    float sweep = 0.5f; // how long the bite lasts, next to the note
+    float attack = 0.0f, sustain = 0.0f, release = 0.3f;
+    float drive = 0.0f, chorus = 0.0f;
     bool operator== (const BassSound&) const = default;
 };
 
 struct LeadSound
 {
-    enum Wave { stab, organ, keys, numWaves };
-    int wave = stab;
+    enum Wave { saw, organ, keys, square, triangle, numWaves };
+    int wave = saw;
     bool chords = true; // or single notes
     float tone = 0.5f, length = 0.35f;
+    int octave = 0; // from -1 to 1
+    float fat = 0.5f, squelch = 0.0f, bite = 0.5f;
+    float sweep = 0.5f; // how long the bite lasts, next to the note
+    float attack = 0.0f, sustain = 0.0f, release = 0.3f;
+    float drive = 0.0f, chorus = 0.0f;
     bool operator== (const LeadSound&) const = default;
 };
 
@@ -85,6 +99,7 @@ struct Settings
 
     float bpm = 124.0f, swing = 0.25f, pump = 0.5f, volume = 0.85f;
     int kit = kit909;
+    float drumPitch = 0.5f; // of the whole kit, on top of each drum's own
     std::array<int, numParts> loop {};         // the ones that are chosen
     std::array<bool, numParts> on { true, true, false, false }; // whether they're heard
     std::array<Channel, numParts> channels {};
