@@ -101,6 +101,7 @@ public:
     explicit ScaledView (std::unique_ptr<MainComponent> c) : content (std::move (c))
     {
         addAndMakeVisible (*content);
+        setOpaque (true); // a window that isn't is painted as a whole every time on Windows
         setSize (MainComponent::width, MainComponent::height);
     }
 
