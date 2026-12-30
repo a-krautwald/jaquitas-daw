@@ -18,7 +18,7 @@ public:
         static Folders usual();
     };
 
-    /** Carries on where the last session ended, if there was one. */
+    /** Starts empty. What was there when the last session ended is a click away. */
     explicit Studio (Folders);
     ~Studio() override;
 
@@ -68,14 +68,17 @@ public:
     void recordBar();
 
     //==============================================================================
-    /** Starts from one of the templates. */
-    void newProject (int index);
+    /** Empty, or a copy of one of the samples. */
+    void newProject (std::optional<int> sample = {});
+    /** What was open at the end of the last session, saved or not. */
+    bool hasLastSession() const { return previousSession().existsAsFile(); }
+    juce::Result openLastSession();
     juce::Result open (const juce::File&);
     juce::Result saveAs (const juce::File&);
 
     /** Where it was saved, or nothing yet. */
     const juce::File& file() const { return projectFile; }
-    juce::String name() const      { return projectFile == juce::File() ? juce::String ("My track") : projectFile.getFileNameWithoutExtension(); }
+    juce::String name() const      { return projectFile == juce::File() ? title : projectFile.getFileNameWithoutExtension(); }
     bool hasUnsavedChanges() const { return ! (current == saved); }
 
     struct Exported
@@ -88,8 +91,9 @@ public:
     /** From 0 to 1, or nothing when it isn't exporting. */
     std::optional<float> exportProgress() const;
 
-    /** Remembers the project as it is, without touching the saved file. Happens by itself soon after every change. */
-    void keepSession();
+    /** Remembers the project as it is, without touching the saved file. Happens by itself soon after every change.
+        The next session starts with it when it should carry on, as after an update. */
+    void keepSession (bool shouldCarryOn = false);
 
 private:
     class Exporter;
@@ -98,12 +102,15 @@ private:
     void changed();
     void setSample (house::SamplePtr&, house::SamplePtr);
     void finishRecording();
-    void restoreSession();
+    void begin (const house::Project&, const juce::File&);
+    juce::File previousSession() const { return folders.lastSession.getSiblingFile ("Session before" + folders.lastSession.getFileExtension()); }
 
-    house::Project current { house::makeTemplate (0) }, saved { current };
+    house::Project current { house::makeBlank() }, saved { current };
     std::vector<house::Project> done, undone;
     juce::File projectFile;
+    juce::String title { "My track" }; // until it has a file
     std::unique_ptr<Exporter> exporter;
+    juce::ThreadPool background { 1 }; // the disk may take its time, and the playhead shouldn't wait for it
     bool recording = false, tracks = false;
     house::Engine::Bar recorded;
 };

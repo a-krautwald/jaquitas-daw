@@ -133,24 +133,25 @@ enum class Phrase { none, intro, up, chorus, down, outro };
 std::array<Phrase, numPhrases> phrasesOf (const Song&);
 
 //==============================================================================
+/** Nothing in it yet, but every part is on and mixed, so whatever is put in is heard. */
+Project makeBlank();
+
 struct Template
 {
     const char* name;
     const char* description;
 };
-constexpr std::array<Template, 3> templates { { { "Classic house", "909 drums, offbeat bass and stabs" },
+constexpr std::array<Template, 5> templates { { { "Classic house", "909 drums, offbeat bass and stabs" },
                                                 { "Deep house", "707 drums, warm bass and keys" },
-                                                { "Acid house", "808 drums, squelchy bass and organ" } } };
-/** A complete track to start from and change. */
+                                                { "Acid house", "808 drums, squelchy bass and organ" },
+                                                { "Chicago jack", "707 drums, a jumping bass and a chopped voice" },
+                                                { "Disco house", "909 drums, a walking bass and busy chords" } } };
+/** A complete track to listen to, take apart and change. */
 Project makeTemplate (int);
 
-/** Ways to lay out a whole track. */
-constexpr std::array<Template, 3> shapes { { { "Club classic", "Long intro for mixing, one big breakdown" },
-                                             { "Slow builder", "One new sound at a time" },
-                                             { "Straight in", "Shorter, with everything from the first beat" } } };
+/** Lays out a whole track: 0 has a long intro and one big breakdown, 1 brings in one sound at a time, and 2 has everything from the first beat. */
+constexpr int numShapes = 3;
 Song makeSong (int shape);
-/** The same with the loops that are chosen in the leading role, and without the parts that are off. */
-Song makeSong (int shape, const Settings&);
 
 /** A new loop that's different every time, but keeps to what works in house. */
 void surprise (Settings&, Part, int loop, std::uint32_t seed);

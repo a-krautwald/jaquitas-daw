@@ -20,12 +20,8 @@ public:
         options.folderName = getApplicationName();
         options.osxLibrarySubFolder = "Application Support";
         settings = std::make_unique<juce::PropertiesFile> (options);
-        const auto folders = Studio::Folders::usual();
-        const auto isFirstTime = ! folders.lastSession.existsAsFile();
-        studio = std::make_unique<Studio> (folders);
+        studio = std::make_unique<Studio> (Studio::Folders::usual());
         window = std::make_unique<Window> (*this);
-        if (isFirstTime)
-            window->main->openPath();
 
         const auto saved = settings->getXmlValue ("soundcard");
         const auto error = devices.initialise (0, 2, saved.get(), true);
@@ -82,7 +78,7 @@ private:
     class Window final : public juce::DocumentWindow
     {
     public:
-        explicit Window (JaquitasApplication& app) : DocumentWindow (JUCE_APPLICATION_NAME_STRING, look::table, allButtons)
+        explicit Window (JaquitasApplication& app) : DocumentWindow (JUCE_APPLICATION_NAME_STRING, look::chassis, allButtons)
         {
             auto content = std::make_unique<MainComponent> (*app.studio);
             main = content.get();

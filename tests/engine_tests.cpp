@@ -468,7 +468,7 @@ void testSong()
 
 void testShapes()
 {
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < numShapes; ++i)
     {
         const auto song = makeSong (i);
         const auto phrases = phrasesOf (song);
@@ -476,10 +476,15 @@ void testShapes()
         for (const auto phrase : phrases)
             text += ".IUCDO"[static_cast<std::size_t> (phrase)];
         check (lengthOf (song) >= 19 * barsInPhrase && text.find ('D') != std::string::npos && text.find ('C') != std::string::npos,
-               std::string (shapes[static_cast<std::size_t> (i)].name) + ": " + text);
+               "shape " + std::to_string (i) + ": " + text);
     }
     check (lengthOf (Settings::silence()) == 0 && phrasesOf (Settings::silence())[0] == Phrase::none, "an empty track has no length");
-    check (! (makeTemplate (0) == makeTemplate (1)) && ! (makeTemplate (1) == makeTemplate (2)), "templates differ");
+    for (int i = 0; i < static_cast<int> (templates.size()); ++i)
+        for (int k = 0; k < i; ++k)
+            check (! (makeTemplate (i) == makeTemplate (k)), "samples " + std::to_string (k) + " and " + std::to_string (i) + " differ");
+    const auto blank = makeBlank().settings;
+    check (blank.drumLoops == Settings {}.drumLoops && blank.noteLoops == Settings {}.noteLoops && lengthOf (blank.song) == 0 && blank.on == std::array { true, true, true, true },
+           "a blank project is empty, with every part ready to be heard");
     Settings s, t;
     surprise (s, bassPart, 1, 5);
     surprise (t, bassPart, 1, 6);

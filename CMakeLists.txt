@@ -39,17 +39,20 @@ if(JAQUITAS_BUILD_APP)
     endif()
 
     # JUCE and the window are compiled once and shared by the app and its tests.
-    juce_add_binary_data(app_fonts SOURCES assets/fonts/BarlowCondensed-SemiBold.ttf)
+    juce_add_binary_data(app_fonts SOURCES
+        assets/fonts/BarlowCondensed-SemiBold.ttf
+        assets/fonts/DSEG7Classic-Bold.ttf
+        assets/fonts/Michroma-Regular.ttf)
     add_library(studio_app STATIC
-        src/app/Controller.cpp
         src/app/Controls.cpp
+        src/app/Deck.cpp
         src/app/Export.cpp
         src/app/Look.cpp
         src/app/MachineView.cpp
         src/app/MainComponent.cpp
+        src/app/Mixer.cpp
         src/app/ProjectFile.cpp
         src/app/Parts.cpp
-        src/app/PathView.cpp
         src/app/SongView.cpp
         src/app/Studio.cpp
         src/app/Updater.cpp)
@@ -87,6 +90,7 @@ if(JAQUITAS_BUILD_APP)
     target_sources(app_tests PRIVATE tests/app_tests.cpp)
     target_link_libraries(app_tests PRIVATE studio_app)
     add_test(NAME app_tests COMMAND app_tests)
+    add_test(NAME app_smoothness COMMAND app_tests smoothness)
 
     # Has the real app replaced while it's running, by a package as it's published.
     juce_add_console_app(update_tests)

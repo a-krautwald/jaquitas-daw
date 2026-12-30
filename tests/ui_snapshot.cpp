@@ -32,11 +32,14 @@ int main (int argc, char* argv[])
                 studio.engine.process (left.data(), right.data(), 512);
         };
 
+        draw ("start");
+        studio.newProject (0);
         studio.setPlaysTrack (true);
         studio.engine.seek (52);
+        window.openMachine ({});
         studio.togglePlay();
         run (500);
-        draw ("controller");
+        draw ("mixer");
         studio.setPlaysTrack (false);
         for (const auto part : { house::leadPart, house::samplerPart })
             studio.pressPad (part, 1);
@@ -46,11 +49,11 @@ int main (int argc, char* argv[])
             window.openMachine (static_cast<house::Part> (p));
             draw (juce::String ("machine-") + parts::all[static_cast<std::size_t> (p)].name);
         }
-        window.openPath();
-        for (int page = 0; page < PathView::numPages; ++page)
+        window.openMachine (house::drumPart);
+        for (const auto kit : { house::kit707, house::kit808 })
         {
-            window.path.show (page);
-            draw ("path-" + juce::String (page + 1));
+            studio.change ([kit] (house::Settings& s) { s.kit = kit; });
+            draw (kit == house::kit707 ? "drums-707" : "drums-808");
         }
     }
     work.deleteRecursively();

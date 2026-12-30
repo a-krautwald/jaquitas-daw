@@ -8,23 +8,15 @@ using house::Settings;
 
 namespace
 {
-constexpr int nameWidth = 128, headerHeight = 44, knobHeight = 86, rowKnobWidth = 48, loadWidth = 58;
+constexpr int nameWidth = 116, headerHeight = 98, rowKnobWidth = 46, loadWidth = 54, plateWidth = 158, loopsWidth = 184;
 constexpr int accentRow = house::numNotes, slideRow = house::numNotes + 1;
 constexpr std::array<const char*, house::numNotes> noteNames { "A", "B", "C", "D", "E", "F", "G", "A high" };
 } // namespace
 
 MachineView::MachineView (Studio& s, house::Part p)
-    : part (p), grid (parts::of (p).light), loops (juce::StringArray (parts::of (p).loops.data(), house::numLoops), parts::of (p).light), studio (s)
+    : part (p), loops ({ "1", "2", "3", "4" }, parts::of (p).light), studio (s), backdrop ([this] (juce::Graphics& g) { paintBackdrop (g); })
 {
-    const auto& look = parts::of (part);
-    for (std::size_t i = 0; i < parts::all.size(); ++i)
-    {
-        auto* tab = tabs.add (new juce::TextButton (parts::all[i].name));
-        tab->setColour (juce::TextButton::buttonOnColourId, parts::all[i].light);
-        tab->setToggleState (i == static_cast<std::size_t> (part), juce::dontSendNotification);
-        tab->onClick = [this, i] { onSwitch (static_cast<house::Part> (i)); };
-        addAndMakeVisible (tab);
-    }
+    addAndMakeVisible (backdrop);
     loops.onChoose = [this] (int chosen) { change ([this, chosen] (Settings& v) { v.loop[part] = chosen; v.on[part] = true; }); };
     surprise.setTooltip ("Makes up a new loop. Undo brings the old one back");
     surprise.onClick = [this]
@@ -33,10 +25,9 @@ MachineView::MachineView (Studio& s, house::Part p)
     };
     clear.setTooltip ("Empties this loop");
     clear.onClick = [this] { change ([this] (Settings& v) { house::clear (v, part, loop()); }); };
-    close.onClick = [this] { onClose(); };
 
     for (const auto& k : parts::knobsOf (part))
-        addAndMakeVisible (knobs.add (new Control (studio, Control::Kind::knob, k.name, k.help, look.light, look.lettering, k.value)));
+        addAndMakeVisible (knobs.add (new Control (studio, k, machine().knob, machine().lettering)));
 
     grid.begin = [this] { studio.beginChange(); };
     if (part == house::drumPart)
@@ -49,9 +40,11 @@ MachineView::MachineView (Studio& s, house::Part p)
         original.onClick = [this] { studio.removeSamplerSound(); };
         addAndMakeVisible (load);
         addChildComponent (original);
+        display = std::make_unique<Wave> (studio);
+        addAndMakeVisible (*display);
     }
 
-    for (auto* c : std::initializer_list<juce::Component*> { &grid, &loops, &surprise, &clear, &close, kinds.get(), modes.get() })
+    for (auto* c : std::initializer_list<juce::Component*> { &grid, &loops, &surprise, &clear, kinds.get(), modes.get() })
         if (c != nullptr)
             addAndMakeVisible (c);
     for (auto* c : getChildren())
@@ -80,7 +73,6 @@ void MachineView::setUpDrums()
             studio.engine.tryDrum (static_cast<house::Drum> (row));
     };
 
-    const auto& light = parts::of (part).light;
     for (int d = 0; d < house::numDrums; ++d)
     {
         const auto drum = static_cast<house::Drum> (d);
@@ -101,7 +93,8 @@ void MachineView::setUpDrums()
         addAndMakeVisible (loader);
         const auto add = [&] (const char* knob, Control::Value value)
         {
-            auto* c = rowKnobs.add (new Control (studio, Control::Kind::knob, {}, juce::String (knob) + " of the " + juce::String (house::nameOf (house::kit909, drum)).toLowerCase(), light, ink, std::move (value)));
+            const auto help = juce::String (knob) + " of the " + juce::String (house::nameOf (house::kit909, drum)).toLowerCase();
+            auto* c = rowKnobs.add (new Control (studio, { knob, help, std::move (value) }, machine().knob, ink, false));
             addAndMakeVisible (c);
         };
         add ("Volume", [row] (Settings& v) -> float& { return v.drums[row].level; });
@@ -122,7 +115,7 @@ void MachineView::setUpNotes()
     {
         kinds = std::make_unique<Switch> (juce::StringArray { "Stab", "Organ", "Keys" }, parts::of (part).light);
         kinds->onChoose = [this] (int wave) { change ([wave] (Settings& v) { v.lead.wave = wave; }); };
-        modes = std::make_unique<Switch> (juce::StringArray { "Single notes", "Chords" }, parts::of (part).light);
+        modes = std::make_unique<Switch> (juce::StringArray { "Notes", "Chords" }, parts::of (part).light);
         modes->onChoose = [this] (int mode) { change ([mode] (Settings& v) { v.lead.chords = mode == 1; }); };
     }
     if (part == house::samplerPart)
@@ -132,7 +125,7 @@ void MachineView::setUpNotes()
     }
 
     // High notes at the top, then a row for accents, and one for slides on the bass
-    grid.gap = 3;
+    grid.gap = 4;
     grid.numRows = part == house::bassPart ? slideRow + 1 : accentRow + 1;
     grid.setTooltip ("Click to place a note. Every note here is in the same key, so none of them can be wrong");
     grid.get = [this, p] (int row, int step)
@@ -199,7 +192,7 @@ void MachineView::showSamples()
         const auto& own = studio.project().samplerSound;
         const auto name = own != nullptr ? juce::String (juce::CharPointer_UTF8 (own->name.c_str())) : juce::String();
         original.setVisible (own != nullptr);
-        load.setButtonText (own != nullptr ? name : "Load a sound");
+        load.setButtonText (own != nullptr ? name : juce::String ("Load a sound"));
         load.setTooltip ("Use a sound of your own. You can also drop a file here");
     }
 }
@@ -212,12 +205,15 @@ void MachineView::refresh()
         kinds->choose (part == house::drumPart ? s.kit : part == house::bassPart ? s.bass.wave : s.lead.wave);
     if (modes != nullptr)
         modes->choose ((part == house::leadPart ? s.lead.chords : s.sampler.chops) ? 1 : 0);
+    dress();
     for (auto* list : { &knobs, &rowKnobs })
         for (auto* k : *list)
             k->refresh();
     showSamples();
     const auto isHeard = studio.engine.currentBar().loops[static_cast<std::size_t> (part)] == loop();
-    grid.setStep (isHeard ? studio.engine.currentStep() : -1);
+    grid.refresh (isHeard ? studio.engine.currentStep() : -1);
+    if (display != nullptr)
+        display->refresh();
 }
 
 //==============================================================================
@@ -233,71 +229,169 @@ void MachineView::filesDropped (const juce::StringArray& files, int, int y)
     onDrop (static_cast<house::Drum> (juce::jlimit (0, house::numDrums - 1, row)), juce::File (files[0]));
 }
 
-void MachineView::paint (juce::Graphics& g)
+void MachineView::dress()
 {
-    const auto& look = parts::of (part);
-    const auto box = getLocalBounds().toFloat().withTrimmedBottom (6.0f);
-    drawPanel (g, box, look.top, look.bottom, 8.0f);
-    for (const auto corner : { box.reduced (10.0f).getTopLeft(), box.reduced (10.0f).getTopRight(), box.reduced (10.0f).getBottomLeft(), box.reduced (10.0f).getBottomRight() })
-        drawScrew (g, corner);
-    g.setColour (look.lettering);
-    g.setFont (font (16.0f));
+    if (std::exchange (dressedAs, studio.settings().kit) == studio.settings().kit && grid.lamp != juce::Colour())
+        return;
+    const auto& m = machine();
+    grid.keys = m.keys;
+    grid.lamp = m.lamp;
+    grid.lettering = m.lettering;
+    for (auto* list : { &knobs, &rowKnobs })
+        for (auto* k : *list)
+            k->setLook (m.knob, m.lettering);
+    grid.repaint();
+    backdrop.repaint();
+}
+
+void MachineView::paintBackdrop (juce::Graphics& g) const
+{
+    const auto& m = machine();
+    auto box = getLocalBounds().toFloat().withTrimmedBottom (8.0f);
+    if (m.hasWood)
+    {
+        drawPlate (g, box, juce::Colour (0xff2c1408), juce::Colour (0xff2c1408), 4.0f);
+        drawWood (g, box.removeFromLeft (15.0f));
+        drawWood (g, box.removeFromRight (15.0f));
+    }
+    drawPlate (g, box, m.top, m.bottom, m.hasWood ? 1.0f : 7.0f, 1.3f);
+
+    // The stripe under the knobs, and the name of the machine
+    const auto stripe = box.withTop (static_cast<float> (headerHeight) + 6.0f).withHeight (3.0f).reduced (14.0f, 0.0f);
+    g.setColour (m.trim);
+    g.fillRect (stripe);
+    if (m.hasWood)
+    {
+        g.setColour (juce::Colour (0xff3a6fc4));
+        g.fillRect (stripe.translated (0.0f, 4.0f));
+    }
+    const auto plate = juce::Rectangle<float> (26.0f, 18.0f, static_cast<float> (plateWidth) - 14.0f, 72.0f);
+    g.setColour (m.lettering);
+    g.setFont (wide (23.0f));
+    g.drawText (m.model, plate.withHeight (30.0f), juce::Justification::centredLeft, false);
+    g.setFont (font (15.0f).withExtraKerningFactor (0.06f));
+    g.drawText (juce::String (m.kind).toUpperCase(), plate.withTrimmedTop (32.0f).withHeight (18.0f), juce::Justification::centredLeft, false);
+    g.setColour (m.trim);
+    g.fillRect (plate.withTrimmedTop (55.0f).withSize (46.0f, 4.0f));
+
+    g.setColour (m.lettering);
+    g.setFont (font (14.0f).withExtraKerningFactor (0.05f));
+    const auto over = [&g] (const juce::Component& c, const char* text) { g.drawText (text, c.getBounds().translated (0, -17).withHeight (16).expanded (10, 0), juce::Justification::centred, false); };
+    over (loops, "LOOP");
+    if (kinds != nullptr)
+        over (*kinds, part == house::drumPart ? "KIT" : "SOUND");
+    if (modes != nullptr)
+        over (*modes, "PLAYS");
     if (part == house::drumPart)
         for (int i = 0; i < 3; ++i)
-            g.drawText (std::array { "Volume", "Tune", "Length" }[static_cast<std::size_t> (i)], rowKnobs[i]->getBounds().withY (grid.getY() - 20).withHeight (18).expanded (4, 0), juce::Justification::centred, false);
+            over (*rowKnobs[i], std::array { "LEVEL", "TUNE", "LENGTH" }[static_cast<std::size_t> (i)]);
+
+    // A shallow tray for the keys
+    g.setColour (juce::Colours::black.withAlpha (m.lettering.getPerceivedBrightness() > 0.5f ? 0.26f : 0.10f));
+    g.fillRoundedRectangle (grid.getBounds().withTrimmedTop (StepGrid::lightsHeight).toFloat().expanded (6.0f), 5.0f);
+    if (display != nullptr)
+        drawGlass (g, display->getBounds().toFloat(), 3.0f);
+    if (! m.hasWood)
+        for (const auto corner : { box.reduced (11.0f).getTopLeft(), box.reduced (11.0f).getTopRight(), box.reduced (11.0f).getBottomLeft(), box.reduced (11.0f).getBottomRight() })
+            drawBolt (g, corner, 4.5f);
+}
+
+void MachineView::Wave::refresh()
+{
+    const auto& own = studio.project().samplerSound;
+    const auto& now = own != nullptr ? own : studio.engine.builtInVoice();
+    const auto& s = studio.settings().sampler;
+    if (getWidth() == 0 || (now == sample && s == sound))
+        return;
+    sound = s;
+    if (now != sample)
+    {
+        sample = now;
+        peaks.assign (static_cast<std::size_t> (juce::jmax (1, getWidth() / 2)), 0.0f);
+        for (std::size_t i = 0; i < sample->left.size(); ++i)
+        {
+            auto& peak = peaks[i * peaks.size() / sample->left.size()];
+            peak = juce::jmax (peak, std::abs (sample->left[i]));
+        }
+        if (const auto loudest = *std::max_element (peaks.begin(), peaks.end()); loudest > 0.0f)
+            for (auto& p : peaks)
+                p /= loudest;
+    }
+    repaint();
+}
+
+void MachineView::Wave::paint (juce::Graphics& g)
+{
+    const auto r = getLocalBounds().toFloat().reduced (5.0f, 4.0f);
+    const auto from = 0.95f * sound.start, to = sound.chops ? 1.0f : from + (1.0f - from) * sound.length;
+    const auto w = r.getWidth() / static_cast<float> (juce::jmax<std::size_t> (1, peaks.size()));
+    const auto light = juce::Colour (0xffff6f9b);
+    for (std::size_t i = 0; i < peaks.size(); ++i)
+    {
+        const auto x = (static_cast<float> (i) + 0.5f) / static_cast<float> (peaks.size());
+        g.setColour (x >= from && x <= to ? light : light.withAlpha (0.22f));
+        g.fillRect (juce::Rectangle<float> (0.7f * w, juce::jmax (1.0f, peaks[i] * r.getHeight())).withCentre ({ r.getX() + x * r.getWidth(), r.getCentreY() }));
+    }
+    if (sound.chops)
+        for (int i = 0; i < house::numNotes; ++i)
+        {
+            const auto x = r.getX() + r.getWidth() * (from + (1.0f - from) * static_cast<float> (i) / house::numNotes);
+            g.setColour (juce::Colours::white.withAlpha (0.6f));
+            g.fillRect (x, r.getY(), 1.0f, r.getHeight());
+        }
+    drawReflection (g, getLocalBounds().toFloat(), 3.0f);
 }
 
 void MachineView::resized()
 {
-    auto r = getLocalBounds().withTrimmedBottom (6).reduced (24, 12);
-    auto header = r.removeFromTop (headerHeight - 6);
-    for (auto* tab : tabs)
-        tab->setBounds (header.removeFromLeft (84).withTrimmedRight (4));
-    close.setBounds (header.removeFromRight (84));
-    header.removeFromRight (12);
-    clear.setBounds (header.removeFromRight (74));
-    header.removeFromRight (6);
-    surprise.setBounds (header.removeFromRight (124));
-    header.removeFromRight (24);
-    loops.setBounds (header.removeFromRight (340));
+    backdrop.setBounds (getLocalBounds());
+    auto r = getLocalBounds().withTrimmedBottom (8).reduced (26, 0).withTrimmedBottom (14);
+    auto header = r.removeFromTop (headerHeight).withTrimmedTop (12);
+    header.removeFromLeft (plateWidth);
 
-    r.removeFromTop (10);
-    auto controls = r.removeFromTop (knobHeight);
-    if (kinds != nullptr)
+    auto right = header.removeFromRight (loopsWidth).withTrimmedTop (14);
+    loops.setBounds (right.removeFromTop (34));
+    right.removeFromTop (3);
+    auto below = right.removeFromTop (30);
+    clear.setBounds (below.removeFromRight (64));
+    surprise.setBounds (below);
+    header.removeFromRight (18);
+
+    const auto place = [&header] (Switch* s, int each)
     {
-        kinds->setBounds (controls.removeFromLeft (kinds->buttons.size() * 74).withSizeKeepingCentre (kinds->buttons.size() * 74, 40));
-        controls.removeFromLeft (20);
-    }
-    if (modes != nullptr)
+        if (s == nullptr)
+            return;
+        const auto w = s->buttons.size() * each;
+        s->setBounds (header.removeFromLeft (w).withSizeKeepingCentre (w, 40).translated (0, 6));
+        header.removeFromLeft (16);
+    };
+    place (kinds.get(), 58);
+    place (modes.get(), 62);
+    if (display != nullptr)
     {
-        modes->setBounds (controls.removeFromLeft (200).withSizeKeepingCentre (200, 40));
-        controls.removeFromLeft (20);
+        auto area = header.removeFromLeft (216).withTrimmedBottom (4);
+        display->setBounds (area.removeFromTop (44).reduced (4, 2));
+        original.setBounds (area.removeFromRight (74).withTrimmedTop (4));
+        load.setBounds (area.withTrimmedTop (4));
+        header.removeFromLeft (12);
     }
-    if (part == house::samplerPart)
-    {
-        load.setBounds (controls.removeFromLeft (190).withSizeKeepingCentre (190, 40));
-        controls.removeFromLeft (6);
-        original.setBounds (controls.removeFromLeft (130).withSizeKeepingCentre (130, 40));
-        controls.removeFromLeft (20);
-    }
+    const auto each = juce::jmin (84, header.getWidth() / juce::jmax (1, knobs.size()));
     for (auto* k : knobs)
-        k->setBounds (controls.removeFromLeft (92));
+        k->setBounds (header.removeFromLeft (each).reduced (2, 0).withTrimmedBottom (2));
 
-    r.removeFromTop (part == house::drumPart ? 6 : 12);
-    if (part == house::drumPart)
-        r.removeFromTop (12);
-    auto left = r.removeFromLeft (nameWidth), right = r.removeFromRight (part == house::drumPart ? 3 * rowKnobWidth + loadWidth + 16 : 0);
+    r.removeFromTop (part == house::drumPart ? 16 : 14);
+    auto left = r.removeFromLeft (nameWidth), end = r.removeFromRight (part == house::drumPart ? 3 * rowKnobWidth + loadWidth + 18 : 0);
     grid.setBounds (r);
     for (int row = 0; row < names.size(); ++row)
     {
         const auto cell = grid.cell (row, 0).translated (0, grid.getY());
-        names[row]->setBounds (left.withY (cell.getY()).withHeight (cell.getHeight() + (part == house::drumPart ? 0 : 1)).withTrimmedRight (8));
+        names[row]->setBounds (left.withY (cell.getY()).withHeight (cell.getHeight()).withTrimmedRight (12).expanded (0, 2));
         if (part == house::drumPart)
         {
-            const auto line = right.withY (cell.getY() - 2).withHeight (cell.getHeight() + 4).withTrimmedLeft (10);
+            const auto line = end.withY (cell.getY()).withHeight (cell.getHeight()).withTrimmedLeft (12);
             for (int k = 0; k < 3; ++k)
-                rowKnobs[3 * row + k]->setBounds (line.getX() + k * rowKnobWidth, line.getY(), rowKnobWidth, line.getHeight());
-            loads[row]->setBounds (line.withTrimmedLeft (3 * rowKnobWidth + 6).reduced (0, 4));
+                rowKnobs[3 * row + k]->setBounds (juce::Rectangle<int> (line.getX() + k * rowKnobWidth, line.getY(), rowKnobWidth, line.getHeight()).expanded (0, 2));
+            loads[row]->setBounds (line.withTrimmedLeft (3 * rowKnobWidth + 6).withSizeKeepingCentre (loadWidth, 32));
         }
     }
 }

@@ -87,7 +87,7 @@ void testProjectFiles()
     check (loaded.samples[0]->left == project.samples[0]->left && loaded.samples[0]->name == project.samples[0]->name && juce::exactlyEqual (loaded.samples[0]->rate, 44100.0)
                && loaded.samplerSound->right == project.samplerSound->right && loaded.samples[1] == nullptr,
            "and the user's own sounds inside it");
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < static_cast<int> (house::templates.size()); ++i)
     {
         check (projectfile::save (house::makeTemplate (i), file).wasOk() && projectfile::load (loaded, file).wasOk() && loaded == house::makeTemplate (i), "template " + juce::String (i + 1) + " survives saving");
     }
@@ -211,14 +211,30 @@ void testStudio()
         check (studio.saveAs (file).wasOk() && ! studio.hasUnsavedChanges() && studio.name() == "one", "the project is saved");
         studio.pressPad (house::leadPart, 1);
     }
+    const auto isBlank = [] (const Studio& s) { return s.project() == house::makeBlank() && ! s.hasUnsavedChanges() && s.file() == juce::File(); };
     {
         Studio studio (scratch.folders());
-        check (studio.settings().on[house::leadPart] && studio.file() == file && studio.hasUnsavedChanges() && studio.project().samples[house::clap] != nullptr,
-               "the next session carries on where the last one ended, saved or not");
-        check (studio.open (file).wasOk() && ! studio.settings().on[house::leadPart] && ! studio.hasUnsavedChanges(), "and the file is as it was saved");
+        check (isBlank (studio) && studio.hasLastSession(), "the next session starts with a blank slate");
+    }
+    {
+        Studio studio (scratch.folders());
+        check (studio.hasLastSession() && studio.openLastSession().wasOk(), "looking in without changing anything doesn't lose the track from before");
+        check (studio.settings().loop[house::leadPart] == 1 && studio.file() == file && studio.hasUnsavedChanges() && studio.project().samples[house::clap] != nullptr,
+               "which is as it was left, saved or not");
+        check (studio.open (file).wasOk() && studio.settings().loop[house::leadPart] == 0 && ! studio.hasUnsavedChanges(), "and the file is as it was saved");
         check (studio.open (scratch.folder.getChildFile ("gone.jaquitas")).failed() && studio.file() == file, "a file that's gone changes nothing");
         const auto exported = exportFrom (studio);
         check (exported.result.wasOk() && exported.file.getParentDirectory() == scratch.folder.getChildFile ("exports") && exported.file.getFileName().startsWith ("one_"), "exports have a folder of their own");
+        studio.newProject (1);
+        check (studio.name() == "Deep house" && ! studio.hasUnsavedChanges(), "a sample project opens under its own name");
+        studio.pressPad (house::leadPart, 3);
+        studio.keepSession (true);
+    }
+    {
+        Studio studio (scratch.folders());
+        check (studio.settings().loop[house::leadPart] == 3 && studio.hasUnsavedChanges(), "after an update it carries on by itself");
+        studio.newProject();
+        check (isBlank (studio), "and a new track is empty");
     }
 }
 
@@ -227,6 +243,8 @@ void testRecording()
     const Scratch scratch;
     Studio studio (scratch.folders());
     studio.engine.prepare (48000.0);
+    studio.newProject (0);
+    studio.change ([] (house::Settings& v) { v.on = { true, true, false, false }; });
     const auto before = studio.project();
     const auto barLength = 240.0 / 124.0;
     // Plays a bar at a time, and lets the recorder look in between.
@@ -260,12 +278,20 @@ void testWindow()
     const Scratch scratch;
     Studio studio (scratch.folders());
     MainComponent window (studio);
+    check (window.machine != nullptr && window.machine->part == house::drumPart && studio.project() == house::makeBlank(), "it opens on an empty drum machine");
+    window.deck.modes.onChoose (1);
+    window.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
+    window.refresh();
+    check (! studio.engine.isPlaying() && window.projects.text.contains ("empty"), "playing an empty track says why there's nothing to hear");
+    window.deck.modes.onChoose (0);
+    studio.newProject (0);
+    window.openMachine ({});
     for (std::size_t p = 0; p < house::numParts; ++p)
         for (int loop = 0; loop < house::numLoops; ++loop)
         {
-            window.controller.strips[p].pads[loop]->onClick();
+            window.mixer.strips[p].pads[loop]->onClick();
             window.refresh();
-            const auto isLit = window.controller.strips[p].pads[loop]->state() == Pad::State::on;
+            const auto isLit = window.mixer.strips[p].pads[loop]->state() == Pad::State::on;
             check (isLit == studio.settings().on[p] && studio.settings().loop[p] == loop, "pad " + juce::String (static_cast<int> (p)) + "." + juce::String (loop) + " shows what it does");
         }
 
@@ -305,27 +331,105 @@ void testWindow()
     window.openMachine ({});
     check (window.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey)) && studio.engine.isPlaying(), "the space bar plays");
     window.keyPressed (juce::KeyPress (juce::KeyPress::spaceKey));
-    window.openPath();
-    check (studio.settings().on == std::array { true, false, false, false }, "a new track starts with the drums");
-    window.path.show (1);
-    window.path.pads[2]->onClick();
-    window.path.show (2);
-    check (studio.settings().on == std::array { true, true, true, false }, "and every step brings in its part");
-    window.path.pads[studio.settings().loop[house::leadPart]]->onClick();
-    window.path.show (3);
-    window.path.show (4);
-    window.path.shapes[1]->onClick();
-    const auto& made = studio.settings().song;
-    check (made == house::makeSong (1, studio.settings()) && studio.playsTrack() && made[1][8 * 11] == 2 && house::lengthOf (made) > 100, "choosing a shape lays out the track, with the chosen loop in the chorus");
-    check (std::all_of (made[2].begin(), made[2].end(), [] (auto loop) { return loop < 0; }), "and without the part that was left out");
-    window.path.show (0);
-    check (! studio.playsTrack(), "and going back to the beat plays the loops again");
+    studio.newProject (0);
     window.exportWav (exporting::wholeTrack);
     window.refresh();
     check (studio.exportProgress().has_value() && ! window.exportButton.isEnabled(), "a WAV is saved while the window goes on, and closing doesn't wait for it");
     window.loadSample ({}, scratch.folder.getChildFile ("nothing.wav"));
     check (studio.project().samplerSound == nullptr, "a sound that isn't there is no problem");
 }
+
+/** Counts how many times something is painted. */
+struct Counter final : public juce::ImageEffectFilter
+{
+    int times = 0;
+    void applyEffect (juce::Image& image, juce::Graphics& g, float, float) override
+    {
+        ++times;
+        g.drawImageAt (image, 0, 0);
+    }
+};
+
+/** In a real window, with a knob being turned all the time: first while it's stopped, and then while the track plays.
+    It has a process of its own, since the message loop only runs once in each. */
+class Smoothness final : private juce::Timer
+{
+public:
+    Smoothness()
+    {
+        auto content = std::make_unique<MainComponent> (studio);
+        window = content.get();
+        studio.newProject (0);
+        window->openMachine ({});
+        view = std::make_unique<ScaledView> (std::move (content));
+        view->setBounds (0, 0, MainComponent::width, MainComponent::height);
+        view->addToDesktop (0);
+        view->setVisible (true);
+        studio.engine.prepare (48000.0);
+        startTimer (4);
+        juce::MessageManager::getInstance()->runDispatchLoop();
+    }
+
+private:
+    void timerCallback() override
+    {
+        const auto time = juce::Time::getMillisecondCounterHiRes();
+        for (; last < time; last += 10.0)
+            run (studio.engine, 0.01);
+        const auto at = time - start;
+        auto& knob = *window->mixer.strips[0].knobs[0];
+        if (at > 500.0 && ! isCounting) // it has settled
+        {
+            isCounting = true;
+            knob.setComponentEffect (&turned);
+            window->mixer.strips[3].knobs[0]->setComponentEffect (&other);
+            window->song.setComponentEffect (&song);
+            studio.beginChange();
+        }
+        if (at > 600.0 && at < 1500.0)
+        {
+            turn (knob);
+            // The first turn also changes Undo and the display, and what's between them counts as painted.
+            if (at > 700.0 && ! std::exchange (hasReset, true))
+                turned.times = other.times = song.times = 0;
+        }
+        if (at > 1600.0 && ! studio.engine.isPlaying())
+        {
+            check (turned.times > 10 && other.times == 0 && song.times == 0, "turning a knob paints the knob (" + juce::String (turned.times) + " times) and nothing else");
+            window->song.setComponentEffect (nullptr);
+            studio.setPlaysTrack (true);
+            studio.engine.seek (40);
+            studio.engine.play();
+        }
+        if (at > 1800.0)
+        {
+            turn (knob);
+            if (const auto x = window->song.needleX(); std::exchange (needle, x) != x)
+                ++moves;
+        }
+        if (at > 5000.0)
+        {
+            stopTimer();
+            // Three seconds are a bar and a half, and a bar is six to seven pixels wide.
+            check (moves >= 8, "and the needle keeps moving meanwhile: " + juce::String (moves) + " times");
+            knob.setComponentEffect (nullptr);
+            window->mixer.strips[3].knobs[0]->setComponentEffect (nullptr);
+            juce::MessageManager::getInstance()->stopDispatchLoop();
+        }
+    }
+
+    void turn (Control& knob) { knob.setValue (0.5 + 0.4 * std::sin (0.01 * ++turns), juce::sendNotificationSync); }
+
+    const Scratch scratch;
+    Studio studio { scratch.folders() };
+    std::unique_ptr<ScaledView> view;
+    MainComponent* window = nullptr;
+    Counter turned, other, song;
+    const double start = juce::Time::getMillisecondCounterHiRes();
+    double last = start;
+    int turns = 0, moves = 0, needle = 0;
+    bool isCounting = false, hasReset = false;
+};
 
 void testUpdates()
 {
@@ -398,9 +502,15 @@ void testSpeed()
 }
 } // namespace
 
-int main()
+/** With "smoothness" it does only that. */
+int main (int argc, char* argv[])
 {
     const juce::ScopedJuceInitialiser_GUI juce;
+    if (argc > 1 && juce::String (argv[1]) == "smoothness")
+    {
+        const Smoothness test;
+        return failures == 0 ? 0 : 1;
+    }
     testProjectFiles();
     testExport();
     testStudio();

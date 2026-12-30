@@ -1,31 +1,53 @@
 #pragma once
 
-#include "Controller.h"
+#include "Deck.h"
 #include "MachineView.h"
-#include "PathView.h"
+#include "Mixer.h"
 #include "SongView.h"
 #include "Updater.h"
 
-/** The whole window, always 1280 by 720. ScaledView makes it fit. */
-class MainComponent final : public juce::Component,
-                            private juce::Timer,
-                            private juce::ChangeListener
+/** A small display, painted only when it says something else. */
+class ProjectDisplay final : public juce::Button
+{
+public:
+    ProjectDisplay() : Button ("Projects") { setMouseClickGrabsKeyboardFocus (false); }
+    void show (const juce::String&, bool isUnsaved, bool isMessage, bool isProblem);
+    void paintButton (juce::Graphics&, bool highlighted, bool down) override;
+
+    juce::String text;
+
+private:
+    bool unsaved = false, message = false, problem = false;
+};
+
+class TempoDisplay final : public juce::Component
+{
+public:
+    void show (int bpm);
+    void paint (juce::Graphics&) override;
+
+private:
+    int tempo = 0;
+};
+
+/** The whole window, always 1360 by 800. ScaledView makes it fit. */
+class MainComponent final : public juce::Component
 {
 public:
     explicit MainComponent (Studio&);
     ~MainComponent() override;
 
-    static constexpr int width = 1280, height = 720;
+    static constexpr int width = 1360, height = 800;
     void paint (juce::Graphics&) override;
     void resized() override;
     bool keyPressed (const juce::KeyPress&) override;
 
-    /** Brings everything up to date. Happens by itself thirty times a second. */
+    /** Brings everything up to date. Happens by itself at every new picture of the screen, and paints only what's different. */
     void refresh();
     void say (const juce::String&, bool isProblem = false, const juce::File& toShow = {});
 
     void openMachine (std::optional<house::Part>);
-    void openPath();
+    void togglePlay();
     void exportWav (int barsOrWholeTrack);
     void loadSample (std::optional<house::Drum>, const juce::File&);
 
@@ -35,19 +57,19 @@ public:
 
     Studio& studio;
     Updater updater;
-    Controller controller;
+    Deck deck;
+    Mixer mixer;
     SongView song;
-    PathView path;
     std::unique_ptr<MachineView> machine;
-    juce::TextButton newTrack { "New" }, open { "Open" }, save { "Save" }, record { "Record" }, slower { "-" }, faster { "+" }, undo { "Undo" }, redo { "Redo" },
-        exportButton { "Save as a WAV" }, sound { "Sound" }, showFile { "Show it" }, update;
-    Switch modes;
+    ProjectDisplay projects;
+    TempoDisplay tempo;
+    /** The mixer, then the machines. */
+    Switch views;
+    juce::TextButton open { "Open" }, save { "Save" }, slower { "-" }, faster { "+" }, undo { "Undo" }, redo { "Redo" }, exportButton { "Save WAV" }, sound { "Sound" }, showFile { "Show it" }, update;
 
 private:
-    void timerCallback() override { refresh(); }
-    void changeListenerCallback (juce::ChangeBroadcaster*) override;
-    void chooseNew();
-    void startNew (int index);
+    void chooseProject();
+    void started();
     void chooseOpen();
     void chooseSave (std::function<void()> afterwards = {});
     void chooseExport();
@@ -56,6 +78,8 @@ private:
     void afterSaving (std::function<void()>);
     void changeTempo (int by);
     void showUpdates();
+    void toggleRecord();
+    void paintBackdrop (juce::Graphics&) const;
     juce::Rectangle<int> surface() const;
 
     look::Theme theme;
@@ -65,7 +89,9 @@ private:
     juce::File messageFile;
     bool messageIsProblem = false;
     juce::uint32 messageUntil = 0;
-    int ticks = 0;
+    juce::uint32 lastProgress = 0;
+    look::Backdrop backdrop;
+    juce::VBlankAttachment screen { this, [this] { refresh(); } };
 };
 
 /** Fits the window into whatever space there is. */
@@ -78,7 +104,7 @@ public:
         setSize (MainComponent::width, MainComponent::height);
     }
 
-    void paint (juce::Graphics& g) override { g.fillAll (look::table); }
+    void paint (juce::Graphics& g) override { g.fillAll (look::chassis); }
 
     void resized() override
     {

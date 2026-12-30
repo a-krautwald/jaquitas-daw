@@ -3,34 +3,40 @@
 #include "Look.h"
 #include "engine/Project.h"
 
-/** What the four parts are called, and how each of them looks. */
+/** What the four parts are called, and which light is theirs. */
 namespace parts
 {
 struct Part
 {
     const char* name;
-    std::array<const char*, house::numLoops> loops;
-    juce::Colour light, top, bottom, lettering;
+    juce::Colour light;
 };
 
-const std::array<Part, house::numParts> all { {
-    { "Drums", { "Classic", "Shuffle", "Stripped", "Peak" }, juce::Colour (0xffff6a2b), juce::Colour (0xffefe9da), juce::Colour (0xffd9d1bd), look::ink },
-    { "Bass", { "Offbeat", "Rolling", "Deep", "Busy" }, juce::Colour (0xff35c3e8), juce::Colour (0xffdfe3e6), juce::Colour (0xffb3babf), look::ink },
-    { "Lead", { "Stabs", "Chicago", "Long", "Lively" }, juce::Colour (0xffffc933), juce::Colour (0xff28497e), juce::Colour (0xff1b3460), juce::Colour (0xfff3f6ff) },
-    { "Sampler", { "Once", "Answer", "Bounce", "Build" }, juce::Colour (0xffff5f93), juce::Colour (0xffc7bfb6), juce::Colour (0xffa39a90), look::ink },
-} };
-
+const std::array<Part, house::numParts> all { { { "Drums", juce::Colour (0xffff6a2b) }, { "Bass", juce::Colour (0xff27b9f2) }, { "Lead", juce::Colour (0xffffc42e) }, { "Sampler", juce::Colour (0xffff4f8b) } } };
 inline const Part& of (house::Part p) { return all[static_cast<std::size_t> (p)]; }
+
+/** The machine that makes the sound, each after a kind that was used for the first house records. */
+struct Machine
+{
+    const char *model, *kind;
+    juce::Colour top, bottom, lettering, trim; // the body, what's printed on it, and its stripe
+    look::Knob knob;
+    std::array<juce::Colour, 4> keys; // the steps, one colour for each beat
+    juce::Colour lamp;
+    bool hasWood = false;
+};
+/** The drum machine changes its looks along with its kit. */
+const Machine& machineOf (house::Part, int kit);
 
 struct Knob
 {
     const char* name;
-    const char* help;
+    juce::String help;
     std::function<float& (house::Settings&)> value;
 };
-/** The knobs of a machine. The first two are the ones to try first. */
+/** The knobs of a machine. */
 std::vector<Knob> knobsOf (house::Part);
-/** The strip of the mixer. */
+/** The strip of the mixer, from the top. */
 std::vector<Knob> mixerOf (house::Part);
 Knob levelOf (house::Part);
 
@@ -40,4 +46,10 @@ struct PhraseLook
     juce::Colour colour;
 };
 PhraseLook lookOf (house::Phrase);
+
+/** Which steps are used in each row of a loop, with the first step in the lowest bit and the top row first. */
+using Picture = std::array<std::uint16_t, house::numNotes>;
+Picture pictureOf (const house::Settings&, house::Part, int loop);
+/** Rows and columns of dots, for a pad. */
+void draw (juce::Graphics&, const Picture&, int numRows, juce::Rectangle<float>, juce::Colour);
 } // namespace parts

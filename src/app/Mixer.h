@@ -2,32 +2,29 @@
 
 #include "Controls.h"
 
-/** The playing surface: jog wheel, Cue and Play, and a channel for each part, laid out like a DJ controller. */
-class Controller final : public juce::Component
+/** A channel for each part, laid out like the mixer of a DJ controller, with its pads underneath. */
+class Mixer final : public juce::Component
 {
 public:
-    explicit Controller (Studio&);
+    explicit Mixer (Studio&);
     void refresh (bool blink);
-    void paint (juce::Graphics&) override;
     void resized() override;
-
-    std::function<void (house::Part)> onEdit;
 
     struct Strip
     {
         std::unique_ptr<Control> fader;
         juce::OwnedArray<Control> knobs;
         juce::OwnedArray<Pad> pads;
-        juce::TextButton edit { "Edit" };
         Meter meter;
     };
     std::array<Strip, house::numParts> strips;
-    JogWheel jog;
-    RoundButton cue, play;
 
 private:
+    static constexpr int faderHeight = 244;
     juce::Rectangle<int> stripArea (int) const;
+    void paintBackdrop (juce::Graphics&) const;
 
     Studio& studio;
+    look::Backdrop backdrop;
     juce::OwnedArray<Control> master;
 };

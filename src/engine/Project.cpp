@@ -110,9 +110,80 @@ Project acidHouse()
     s.song = makeSong (2);
     return project;
 }
+
+Project chicagoJack()
+{
+    auto project = classicHouse();
+    auto& s = project.settings;
+    s.bpm = 122.0f;
+    s.swing = 0.15f;
+    s.kit = kit707;
+    s.drumLoops[0].hits = { hits (four), hits ("....X.......X..."), hits (none), hits ("x.x.x.x.x.x.x.x."), hits (none), hits ("x..x..x..x..x.x.") };
+    s.drumLoops[1].hits = { hits ("X...x...X...x.x."), hits ("....X.......X..."), hits ("..x....x..x....x"), hits ("xxxxxxxxxxxxxxxx"), hits ("..x...x...x...x."), hits (none) };
+    s.drumLoops[2].hits = { hits (four), hits (none), hits ("..x..x....x..x.."), hits (none), hits (none), hits ("x..x..x..x..x.x.") };
+    s.drumLoops[3].hits = { hits ("X...x...X...x.xx"), hits ("....X.......X..x"), hits ("..x..x....x..xxx"), hits ("x.xxx.xxx.xxx.xx"), hits ("..X...X...X...X."), hits ("x..x..x..x..x.x.") };
+    s.noteLoops[bassPart] = { notes ("0..0..0...6.0...", "a.....a........."),
+                              notes ("0.70.07.0.70.67.", "a.....a.a.....a."),
+                              notes ("0...0...0...6..."),
+                              notes ("0.70.07.3.73.46.", "a.....a.a.....a.") };
+    s.noteLoops[samplerPart] = { notes ("0..............."),
+                                 notes ("0.0.0...0.0.0..."),
+                                 notes ("0.0.02..0.0.0246", "a.......a......."),
+                                 notes ("0000000001234567") };
+    s.bass = { 0, 0.45f, 0.45f, 0.6f, 0.3f };
+    s.lead = { LeadSound::organ, true, 0.45f, 0.2f };
+    s.sampler.chops = true;
+    s.channels[leadPart].echo = 0.2f;
+    s.song = makeSong (2);
+    return project;
+}
+
+Project discoHouse()
+{
+    auto project = classicHouse();
+    auto& s = project.settings;
+    s.bpm = 126.0f;
+    s.swing = 0.2f;
+    s.pump = 0.7f;
+    s.drumLoops[0].hits = { hits (four), hits ("....X.......X..."), hits (none), hits ("x.x.x.x.x.x.x.x."), hits ("..X...X...X...X."), hits (none) };
+    s.drumLoops[1].hits = { hits (four), hits ("....X.......X..."), hits (none), hits ("xxxxxxxxxxxxxxxx"), hits ("..X...X...X...X."), hits ("x.xxx.xxx.xxx.xx") };
+    s.noteLoops[bassPart] = { notes ("0.7.0.7.0.7.6.7.", "a...a...a...a..."),
+                              notes ("0.7.0.7.3.3.4.4.", "a...a...a...a..."),
+                              notes ("..0...0...0...0."),
+                              notes ("0.70.7073.734.46", "a...a...a...a...") };
+    s.noteLoops[leadPart] = { notes ("0..0..0.3..3..4.", "a.......a......."),
+                              notes ("0..0.0..3..3.4..", "a.......a......."),
+                              notes ("0.......3......."),
+                              notes ("0.00.0.03.33.4.4", "a.......a.......") };
+    s.bass = { 0, 0.5f, 0.2f, 0.45f, 0.35f };
+    s.lead = { LeadSound::keys, true, 0.65f, 0.3f };
+    s.song = makeSong (0);
+    return project;
+}
 } // namespace
 
-Project makeTemplate (int index) { return index == 1 ? deepHouse() : index == 2 ? acidHouse() : classicHouse(); }
+Project makeTemplate (int index)
+{
+    switch (index)
+    {
+        case 1:  return deepHouse();
+        case 2:  return acidHouse();
+        case 3:  return chicagoJack();
+        case 4:  return discoHouse();
+        default: return classicHouse();
+    }
+}
+
+Project makeBlank()
+{
+    auto project = classicHouse(); // for its mix
+    auto& s = project.settings;
+    s.drumLoops = {};
+    s.noteLoops = {};
+    s.on.fill (true);
+    s.song = Settings::silence();
+    return project;
+}
 
 //==============================================================================
 Song makeSong (int shape)
@@ -147,23 +218,6 @@ Song makeSong (int shape)
     for (std::size_t p = 0; p + 1 < phrases.size(); ++p)
         if (phrases[p] != Phrase::chorus && phrases[p + 1] == Phrase::chorus)
             song[drumPart][(p + 1) * barsInPhrase - 1] = -1;
-    return song;
-}
-
-Song makeSong (int shape, const Settings& settings)
-{
-    auto song = makeSong (shape);
-    for (std::size_t part = 0; part < song.size(); ++part)
-    {
-        auto& bars = song[part];
-        std::array<std::ptrdiff_t, numLoops> uses {};
-        for (std::size_t loop = 0; loop < uses.size(); ++loop)
-            uses[loop] = std::count (bars.begin(), bars.end(), static_cast<std::int8_t> (loop));
-        const auto leading = static_cast<std::int8_t> (std::max_element (uses.begin(), uses.end()) - uses.begin());
-        const auto chosen = static_cast<std::int8_t> (settings.loop[part]);
-        for (auto& bar : bars)
-            bar = ! settings.on[part] ? static_cast<std::int8_t> (-1) : bar == leading ? chosen : bar == chosen ? leading : bar;
-    }
     return song;
 }
 

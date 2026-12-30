@@ -11,6 +11,37 @@ constexpr std::size_t mostUndos = 200;
 
 /** Says which file the last session belongs to. */
 juce::File noteOf (const juce::File& session) { return session.withFileExtension (".json"); }
+
+struct Session
+{
+    Project project;
+    juce::File file;
+    bool isSaved = false, carriesOn = false;
+};
+
+void write (const Session& s, const juce::File& to)
+{
+    if (projectfile::save (s.project, to).failed())
+        return;
+    auto* note = new juce::DynamicObject();
+    note->setProperty ("file", s.file.getFullPathName());
+    note->setProperty ("unsaved", ! s.isSaved);
+    note->setProperty ("carriesOn", s.carriesOn);
+    noteOf (to).replaceWithText (juce::JSON::toString (juce::var (note)));
+}
+
+juce::Result read (Session& s, const juce::File& from)
+{
+    if (const auto result = projectfile::load (s.project, from); result.failed())
+        return result;
+    const auto note = juce::JSON::parse (noteOf (from));
+    const auto path = note["file"].toString();
+    if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
+        s.file = juce::File (path);
+    s.isSaved = note["unsaved"].isBool() && ! static_cast<bool> (note["unsaved"]);
+    s.carriesOn = note["carriesOn"].isBool() && static_cast<bool> (note["carriesOn"]);
+    return juce::Result::ok();
+}
 } // namespace
 
 Studio::Folders Studio::Folders::usual()
@@ -58,7 +89,15 @@ private:
 //==============================================================================
 Studio::Studio (Folders f) : folders (std::move (f))
 {
-    restoreSession();
+    // Set aside, so that this session can't write over it.
+    const auto& last = folders.lastSession;
+    if (last.existsAsFile() && last.moveFileTo (previousSession()))
+    {
+        noteOf (previousSession()).deleteFile();
+        noteOf (last).moveFileTo (noteOf (previousSession()));
+        if (Session s; read (s, previousSession()).wasOk() && s.carriesOn)
+            openLastSession();
+    }
     engine.set (current);
 }
 
@@ -66,7 +105,10 @@ Studio::~Studio()
 {
     if (recording)
         finishRecording();
-    keepSession();
+    if (isTimerRunning (session))
+        keepSession();
+    while (background.getNumJobs() > 0) // this closes the app, so now it does wait
+        juce::Thread::sleep (2);
 }
 
 void Studio::timerCallback (int timer)
@@ -258,32 +300,46 @@ void Studio::finishRecording()
 }
 
 //==============================================================================
-void Studio::newProject (int index)
+void Studio::begin (const Project& project, const juce::File& file)
 {
     if (recording)
         finishRecording();
-    current = saved = makeTemplate (index);
-    projectFile = juce::File();
+    current = saved = project;
+    projectFile = file;
+    title = "My track";
     done.clear();
     engine.stop();
     engine.seek (0);
     changed();
 }
 
+void Studio::newProject (std::optional<int> sample)
+{
+    begin (sample ? makeTemplate (*sample) : makeBlank(), {});
+    if (sample)
+        title = templates[static_cast<std::size_t> (*sample)].name;
+}
+
 juce::Result Studio::open (const juce::File& file)
 {
     Project loaded;
-    if (const auto result = projectfile::load (loaded, file); result.failed())
-        return result;
-    if (recording)
-        finishRecording();
-    current = saved = loaded;
-    projectFile = file;
-    done.clear();
-    engine.stop();
-    engine.seek (0);
-    changed();
-    return juce::Result::ok();
+    const auto result = projectfile::load (loaded, file);
+    if (result.wasOk())
+        begin (loaded, file);
+    return result;
+}
+
+juce::Result Studio::openLastSession()
+{
+    Session last;
+    const auto result = read (last, previousSession());
+    if (result.wasOk())
+    {
+        begin (last.project, last.file);
+        if (! last.isSaved)
+            saved = makeBlank(); // so that it counts as something to save
+    }
+    return result;
 }
 
 juce::Result Studio::saveAs (const juce::File& file)
@@ -298,10 +354,10 @@ juce::Result Studio::saveAs (const juce::File& file)
     return juce::Result::ok();
 }
 
-void Studio::exportWav (int bars, std::function<void (Exported)> done)
+void Studio::exportWav (int bars, std::function<void (Exported)> whenDone)
 {
     if (! exportProgress())
-        exporter = std::make_unique<Exporter> (current, bars, exporting::nextFile (folders.exports, name()), std::move (done));
+        exporter = std::make_unique<Exporter> (current, bars, exporting::nextFile (folders.exports, name()), std::move (whenDone));
 }
 
 std::optional<float> Studio::exportProgress() const
@@ -312,27 +368,17 @@ std::optional<float> Studio::exportProgress() const
 }
 
 //==============================================================================
-void Studio::keepSession()
+void Studio::keepSession (bool shouldCarryOn)
 {
     stopTimer (session);
-    if (projectfile::save (current, folders.lastSession).failed())
-        return;
-    auto* note = new juce::DynamicObject();
-    note->setProperty ("file", projectFile.getFullPathName());
-    note->setProperty ("unsaved", hasUnsavedChanges());
-    noteOf (folders.lastSession).replaceWithText (juce::JSON::toString (juce::var (note)));
-}
-
-void Studio::restoreSession()
-{
-    Project last;
-    if (projectfile::load (last, folders.lastSession).failed())
-        return;
-    current = last;
-    const auto note = juce::JSON::parse (noteOf (folders.lastSession));
-    const auto path = note["file"].toString();
-    if (juce::File::isAbsolutePath (path) && juce::File (path).existsAsFile())
-        projectFile = juce::File (path);
-    if (note["unsaved"].isBool() && ! static_cast<bool> (note["unsaved"]))
-        saved = current;
+    background.addJob ([s = Session { current, projectFile, ! hasUnsavedChanges(), shouldCarryOn }, to = folders.lastSession]
+    {
+        if (s.project == makeBlank() && s.file == juce::File()) // there's nothing to come back to
+        {
+            to.deleteFile();
+            noteOf (to).deleteFile();
+        }
+        else
+            write (s, to);
+    });
 }

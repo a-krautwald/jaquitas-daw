@@ -45,6 +45,9 @@ public:
     void tryDrum (Drum drum)           { triedDrum.store (drum); }
     void tryNote (Part part, int note) { triedNotes[static_cast<std::size_t> (part)].store (note); }
 
+    /** The built-in sound of the sampler. */
+    const SamplePtr& builtInVoice() const { return voice; }
+
     /** Where it is within the bar, or -1 while it's stopped. */
     int currentStep() const { return shownStep.load (std::memory_order_relaxed); }
 
