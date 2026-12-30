@@ -273,8 +273,9 @@ juce::Result save (const Project& project, const juce::File& file)
 
     juce::ZipFile::Builder zip;
     const auto now = juce::Time::getCurrentTime();
+    // Sounds hardly get any smaller, and squeezing them would hold up the window each time the session is kept.
     const auto add = [&] (const juce::MemoryBlock& data, const juce::String& name)
-    { zip.addEntry (std::make_unique<juce::MemoryInputStream> (data, true), 6, name, now); };
+    { zip.addEntry (std::make_unique<juce::MemoryInputStream> (data, true), name.endsWith (".wav") ? 0 : 6, name, now); };
     const auto json = juce::JSON::toString (write (project));
     add ({ json.toRawUTF8(), json.getNumBytesAsUTF8() }, "project.json");
     const auto addSample = [&add] (const SamplePtr& sample, const juce::String& name)

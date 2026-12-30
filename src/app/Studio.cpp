@@ -21,6 +21,41 @@ Studio::Folders Studio::Folders::usual()
              File::getSpecialLocation (File::userApplicationDataDirectory).getChildFile ("Jaquitas").getChildFile ("Last session" + projectfile::extension) };
 }
 
+class Studio::Exporter final : private juce::Thread
+{
+public:
+    Exporter (Project p, int b, juce::File f, std::function<void (Exported)> d)
+        : Thread ("Export"), project (std::move (p)), bars (b), file (std::move (f)), done (std::move (d))
+    {
+        startThread();
+    }
+    ~Exporter() override { stopThread (-1); } // it looks whether it should stop all the time
+
+    bool isBusy() const    { return ! finished; }
+    float progress() const { return position; }
+
+private:
+    void run() override
+    {
+        const auto result = exporting::toWav (project, bars, file, [this] (float p)
+        {
+            position = p;
+            return ! threadShouldExit();
+        });
+        finished = true;
+        if (! threadShouldExit())
+            juce::MessageManager::callAsync ([call = done, exported = Exported { result, file }] { call (exported); });
+    }
+
+    const Project project;
+    const int bars;
+    const juce::File file;
+    const std::function<void (Exported)> done;
+    std::atomic<float> position { 0.0f };
+    std::atomic<bool> finished { false };
+};
+
+//==============================================================================
 Studio::Studio (Folders f) : folders (std::move (f))
 {
     restoreSession();
@@ -263,10 +298,17 @@ juce::Result Studio::saveAs (const juce::File& file)
     return juce::Result::ok();
 }
 
-Studio::Exported Studio::exportWav (int bars)
+void Studio::exportWav (int bars, std::function<void (Exported)> done)
 {
-    const auto file = exporting::nextFile (folders.exports, name());
-    return { exporting::toWav (current, bars, file), file };
+    if (! exportProgress())
+        exporter = std::make_unique<Exporter> (current, bars, exporting::nextFile (folders.exports, name()), std::move (done));
+}
+
+std::optional<float> Studio::exportProgress() const
+{
+    if (exporter != nullptr && exporter->isBusy())
+        return exporter->progress();
+    return {};
 }
 
 //==============================================================================

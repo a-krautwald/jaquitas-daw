@@ -115,6 +115,11 @@ void MainComponent::refresh()
     record.setButtonText (studio.isRecording() ? "Stop" : "Record");
     undo.setEnabled (studio.canUndo());
     redo.setEnabled (studio.canRedo());
+    const auto saving = studio.exportProgress();
+    exportButton.setEnabled (! saving);
+    path.save.setEnabled (! saving);
+    if (saving && ticks % 5 == 0)
+        say ("Saving the WAV: " + juce::String (juce::roundToInt (100.0f * *saving)) + "%");
     if (message.isNotEmpty() && juce::Time::getMillisecondCounter() > messageUntil)
         say ({});
     if (ticks % 10 == 0)
@@ -193,10 +198,14 @@ void MainComponent::loadSample (std::optional<house::Drum> drum, const juce::Fil
 
 void MainComponent::exportWav (int bars)
 {
-    const auto done = studio.exportWav (bars);
-    if (done.result.failed())
-        return say (done.result.getErrorMessage(), true);
-    say ("Saved " + done.file.getFileName() + " in Music", false, done.file);
+    studio.exportWav (bars, [safe = SafePointer<MainComponent> (this)] (const Studio::Exported& done)
+    {
+        if (safe == nullptr)
+            return;
+        if (done.result.failed())
+            return safe->say (done.result.getErrorMessage(), true);
+        safe->say ("Saved " + done.file.getFileName() + " in Music", false, done.file);
+    });
 }
 
 //==============================================================================

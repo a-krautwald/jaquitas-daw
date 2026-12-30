@@ -45,6 +45,19 @@ void run (house::Engine& engine, double seconds)
         engine.process (left.data(), right.data(), 480);
 }
 
+/** The answer comes from the message loop, which has to run for it. */
+Studio::Exported exportFrom (Studio& studio)
+{
+    std::optional<Studio::Exported> answer;
+    studio.exportWav (8, [&answer] (const Studio::Exported& e)
+    {
+        answer = e;
+        juce::MessageManager::getInstance()->stopDispatchLoop();
+    });
+    juce::MessageManager::getInstance()->runDispatchLoop();
+    return *answer;
+}
+
 //==============================================================================
 void testProjectFiles()
 {
@@ -204,7 +217,7 @@ void testStudio()
                "the next session carries on where the last one ended, saved or not");
         check (studio.open (file).wasOk() && ! studio.settings().on[house::leadPart] && ! studio.hasUnsavedChanges(), "and the file is as it was saved");
         check (studio.open (scratch.folder.getChildFile ("gone.jaquitas")).failed() && studio.file() == file, "a file that's gone changes nothing");
-        const auto exported = studio.exportWav (8);
+        const auto exported = exportFrom (studio);
         check (exported.result.wasOk() && exported.file.getParentDirectory() == scratch.folder.getChildFile ("exports") && exported.file.getFileName().startsWith ("one_"), "exports have a folder of their own");
     }
 }
@@ -307,8 +320,9 @@ void testWindow()
     check (std::all_of (made[2].begin(), made[2].end(), [] (auto loop) { return loop < 0; }), "and without the part that was left out");
     window.path.show (0);
     check (! studio.playsTrack(), "and going back to the beat plays the loops again");
-    window.exportWav (8);
-    check (scratch.folder.getChildFile ("exports").getNumberOfChildFiles (juce::File::findFiles, "*.wav") == 1, "the WAV is in its folder");
+    window.exportWav (exporting::wholeTrack);
+    window.refresh();
+    check (studio.exportProgress().has_value() && ! window.exportButton.isEnabled(), "a WAV is saved while the window goes on, and closing doesn't wait for it");
     window.loadSample ({}, scratch.folder.getChildFile ("nothing.wav"));
     check (studio.project().samplerSound == nullptr, "a sound that isn't there is no problem");
 }

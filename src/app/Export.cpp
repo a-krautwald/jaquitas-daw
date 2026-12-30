@@ -13,7 +13,7 @@ juce::File nextFile (const juce::File& folder, const juce::String& projectName, 
     return file;
 }
 
-juce::Result toWav (const house::Project& project, int bars, const juce::File& file)
+juce::Result toWav (const house::Project& project, int bars, const juce::File& file, const Progress& progress)
 {
     const auto isTrack = bars == wholeTrack;
     if (isTrack)
@@ -51,8 +51,11 @@ juce::Result toWav (const house::Project& project, int bars, const juce::File& f
         // The engine looks a moment ahead, which would leave a moment of silence before the first beat.
         auto skip = engine.latency();
         auto left = static_cast<juce::int64> (std::llround (bars * 240.0 / static_cast<double> (project.settings.bpm) * sampleRate));
+        const auto total = left;
         while (left > 0)
         {
+            if (progress && ! progress (1.0f - static_cast<float> (left) / static_cast<float> (total)))
+                return juce::Result::fail ("Saving was stopped.");
             const auto count = static_cast<int> (juce::jmin<juce::int64> (block, left));
             engine.process (buffer.getWritePointer (0), buffer.getWritePointer (1), count);
             left -= count;

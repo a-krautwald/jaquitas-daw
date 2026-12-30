@@ -83,12 +83,16 @@ public:
         juce::Result result;
         juce::File file;
     };
-    Exported exportWav (int barsOrWholeTrack);
+    /** Works on a copy in the background, so playing and changing can go on. Calls back on the message thread. */
+    void exportWav (int barsOrWholeTrack, std::function<void (Exported)> done);
+    /** From 0 to 1, or nothing when it isn't exporting. */
+    std::optional<float> exportProgress() const;
 
     /** Remembers the project as it is, without touching the saved file. Happens by itself soon after every change. */
     void keepSession();
 
 private:
+    class Exporter;
     enum Timers { session, recorder };
     void timerCallback (int) override;
     void changed();
@@ -99,6 +103,7 @@ private:
     house::Project current { house::makeTemplate (0) }, saved { current };
     std::vector<house::Project> done, undone;
     juce::File projectFile;
+    std::unique_ptr<Exporter> exporter;
     bool recording = false, tracks = false;
     house::Engine::Bar recorded;
 };
