@@ -11,9 +11,9 @@ constexpr std::array<const char*, PathView::numPages> titles { "Pick a beat", "A
 constexpr std::array<const char*, PathView::numPages> hints {
     "Press Play, then try the pads. Each one comes in at the next bar. Pressing the lit pad turns it off.",
     "It plays along with your beat. Turn the big knobs to change how it sounds.",
-    "Pick one, or press the lit pad to leave the chords out.",
+    "Pick the one you like, or press the lit pad to leave the chords out.",
     "This is a built-in voice. Open the machine to load a sound of your own.",
-    "This lays your loops out as a whole track, with an intro and an outro for mixing.",
+    "This makes a whole track out of your loops, with the ones you picked in the choruses.",
     "Listen all the way through. If something sticks out, turn it down."
 };
 } // namespace
@@ -39,7 +39,7 @@ PathView::PathView (Studio& s) : kits ({ "707", "808", "909" }, parts::all[house
         b->onClick = [this, i]
         {
             studio.beginChange();
-            studio.change ([i] (house::Settings& settings) { settings.song = house::makeSong (static_cast<int> (i)); });
+            studio.change ([i] (house::Settings& settings) { settings.song = house::makeSong (static_cast<int> (i), settings); });
             studio.setPlaysTrack (true);
         };
     }
@@ -75,7 +75,13 @@ PathView::PathView (Studio& s) : kits ({ "707", "808", "909" }, parts::all[house
     show (0);
 }
 
-void PathView::restart() { show (0); }
+void PathView::restart()
+{
+    furthest = 0;
+    studio.beginChange();
+    studio.change ([] (house::Settings& s) { s.on = { true, false, false, false }; });
+    show (0);
+}
 
 void PathView::say (const juce::String& text)
 {
@@ -113,7 +119,9 @@ void PathView::show (int p)
         addKnob (level, level.name, look, look.lettering);
         studio.setPlaysTrack (false);
     }
-    else if (page == numPages - 1)
+    for (; furthest < juce::jmin (page, house::numParts - 1); ++furthest)
+        studio.change ([part = static_cast<std::size_t> (furthest + 1)] (house::Settings& v) { v.on[part] = true; });
+    if (page == numPages - 1)
         for (std::size_t i = 0; i < parts::all.size(); ++i)
             addKnob (parts::levelOf (static_cast<house::Part> (i)), parts::all[i].name, parts::all[i], juce::Colours::white);
     if (! isPart())
@@ -148,7 +156,7 @@ void PathView::refresh (bool blink)
         for (int i = 0; i < pads.size(); ++i)
             pads[i]->setState (Pad::stateOf (studio, static_cast<house::Part> (page), i), blink);
     for (int i = 0; i < shapes.size(); ++i)
-        shapes[i]->setToggleState (studio.settings().song == house::makeSong (i), juce::dontSendNotification);
+        shapes[i]->setToggleState (studio.settings().song == house::makeSong (i, studio.settings()), juce::dontSendNotification);
     kits.choose (studio.settings().kit);
     const auto isPlaying = studio.engine.isPlaying();
     play.setButtonText (isPlaying ? "Stop" : "Play");
@@ -182,7 +190,7 @@ void PathView::paint (juce::Graphics& g)
         {
             // A small picture of the track under each name
             const auto area = shapes[i]->getBounds().translated (0, shapes[i]->getHeight() + 10).withHeight (120).toFloat();
-            const auto song = house::makeSong (i);
+            const auto song = house::makeSong (i, studio.settings());
             drawLcd (g, area);
             const auto inside = area.reduced (8.0f);
             for (std::size_t part = 0; part < song.size(); ++part)

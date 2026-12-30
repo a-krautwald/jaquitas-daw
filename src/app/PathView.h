@@ -8,7 +8,7 @@ class PathView final : public juce::Component
 public:
     explicit PathView (Studio&);
 
-    /** Starts at the first step. */
+    /** Starts at the first step, with only the drums. Each of the next steps brings in its own part. */
     void restart();
     void refresh (bool blink);
     void say (const juce::String&);
@@ -32,7 +32,7 @@ private:
     juce::Rectangle<int> panel() const;
 
     Studio& studio;
-    int page = 0;
+    int page = 0, furthest = 0;
     juce::String message;
     juce::OwnedArray<Control> knobs; // those of this step
 };

@@ -149,6 +149,8 @@ constexpr std::array<Template, 3> shapes { { { "Club classic", "Long intro for m
                                              { "Slow builder", "One new sound at a time" },
                                              { "Straight in", "Shorter, with everything from the first beat" } } };
 Song makeSong (int shape);
+/** The same with the loops that are chosen in the leading role, and without the parts that are off. */
+Song makeSong (int shape, const Settings&);
 
 /** A new loop that's different every time, but keeps to what works in house. */
 void surprise (Settings&, Part, int loop, std::uint32_t seed);

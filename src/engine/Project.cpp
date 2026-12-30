@@ -150,6 +150,23 @@ Song makeSong (int shape)
     return song;
 }
 
+Song makeSong (int shape, const Settings& settings)
+{
+    auto song = makeSong (shape);
+    for (std::size_t part = 0; part < song.size(); ++part)
+    {
+        auto& bars = song[part];
+        std::array<std::ptrdiff_t, numLoops> uses {};
+        for (std::size_t loop = 0; loop < uses.size(); ++loop)
+            uses[loop] = std::count (bars.begin(), bars.end(), static_cast<std::int8_t> (loop));
+        const auto leading = static_cast<std::int8_t> (std::max_element (uses.begin(), uses.end()) - uses.begin());
+        const auto chosen = static_cast<std::int8_t> (settings.loop[part]);
+        for (auto& bar : bars)
+            bar = ! settings.on[part] ? static_cast<std::int8_t> (-1) : bar == leading ? chosen : bar == chosen ? leading : bar;
+    }
+    return song;
+}
+
 int lengthOf (const Song& song)
 {
     for (int bar = numBars; bar > 0; --bar)
