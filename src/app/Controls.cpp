@@ -11,19 +11,19 @@ const auto turn = juce::MathConstants<float>::twoPi;
 Control::Control (Studio& s, const parts::Knob& k, const Knob& knob, juce::Colour lettering, bool hasName)
     : Slider (RotaryHorizontalVerticalDrag, NoTextBox), studio (s), value (k.value), style (knob), colour (lettering), showsName (hasName)
 {
-    setUp (k.name, k.help);
+    setUp (k.name, k);
 }
 
 Control::Control (Studio& s, const juce::String& name, const parts::Knob& k, juce::Colour line)
     : Slider (LinearVertical, NoTextBox), studio (s), value (k.value), colour (line)
 {
-    setUp (name, k.help);
+    setUp (name, k);
 }
 
-void Control::setUp (const juce::String& name, const juce::String& help)
+void Control::setUp (const juce::String& name, const parts::Knob& k)
 {
     setTitle (name);
-    setTooltip (help);
+    setTooltip (k.help);
     setRange (0.0, 1.0);
     setMouseDragSensitivity (180);
     setScrollWheelEnabled (false); // too easy to change something by accident while scrolling
@@ -31,7 +31,19 @@ void Control::setUp (const juce::String& name, const juce::String& help)
     setRepaintsOnMouseActivity (true);
     auto defaults = house::makeBlank().settings;
     setDoubleClickReturnValue (true, static_cast<double> (value (defaults)));
+    textFromValueFunction = [isPitch = k.isPitch] (double v)
+    {
+        if (! isPitch)
+            return juce::String (juce::roundToInt (100.0 * v)) + "%";
+        const auto semitones = 0.1 * juce::roundToInt (10.0f * house::semitonesOf (static_cast<float> (v)));
+        return (semitones > 0.0 ? "+" : "") + juce::String (semitones, 1) + " semitones";
+    };
     onDragStart = [this] { studio.beginChange(); };
+    onDragEnd = [this]
+    {
+        if (onTry && ! studio.engine.isPlaying())
+            onTry();
+    };
     onValueChange = [this]
     {
         studio.change ([this] (house::Settings& settings) { value (settings) = static_cast<float> (getValue()); });
@@ -45,6 +57,12 @@ void Control::refresh()
         return; // the hand is quicker
     auto settings = studio.settings();
     setValue (static_cast<double> (value (settings)), juce::dontSendNotification);
+}
+
+void Control::parentHierarchyChanged()
+{
+    Slider::parentHierarchyChanged();
+    setPopupDisplayEnabled (true, false, getParentComponent()); // what it's at, while it's being turned
 }
 
 void Control::setLook (const Knob& knob, juce::Colour lettering)
@@ -437,7 +455,8 @@ void StepGrid::paintAt (juce::Point<int> p)
 }
 
 //==============================================================================
-Switch::Switch (const juce::StringArray& names, juce::Colour colour)
+Switch::Switch (const juce::StringArray& names, juce::Colour colour, int inRow)
+    : perRow (inRow > 0 ? inRow : names.size())
 {
     for (int i = 0; i < names.size(); ++i)
     {
@@ -459,8 +478,10 @@ void Switch::resized()
 {
     for (int i = 0; i < buttons.size(); ++i)
     {
-        const auto x = getWidth() * i / buttons.size();
-        buttons[i]->setBounds (x, 0, getWidth() * (i + 1) / buttons.size() - x, getHeight());
+        const auto rows = (buttons.size() + perRow - 1) / perRow, row = i / perRow, column = i % perRow;
+        const auto inThisRow = juce::jmin (perRow, buttons.size() - row * perRow); // which fill it
+        const auto x = getWidth() * column / inThisRow, y = getHeight() * row / rows;
+        buttons[i]->setBounds (x, y, getWidth() * (column + 1) / inThisRow - x, getHeight() * (row + 1) / rows - y);
     }
 }
 

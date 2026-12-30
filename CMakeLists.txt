@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(Jaquitas VERSION 0.1.0 LANGUAGES C CXX)
+project(Jaquitas VERSION 0.2.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -22,7 +22,7 @@ endif()
 enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE engine)
-foreach(name kits timing blocks loops bass extremes tone samples lead chops echo song shapes levels)
+foreach(name kits timing blocks loops bass waves envelope stages pitch extremes tone samples lead chops echo song shapes levels)
     add_test(NAME engine_${name} COMMAND engine_tests ${name})
 endforeach()
 
@@ -54,6 +54,7 @@ if(JAQUITAS_BUILD_APP)
         src/app/ProjectFile.cpp
         src/app/Parts.cpp
         src/app/SongView.cpp
+        src/app/SoundPanel.cpp
         src/app/Studio.cpp
         src/app/Updater.cpp)
     target_link_libraries(studio_app

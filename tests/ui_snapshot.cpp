@@ -48,6 +48,11 @@ int main (int argc, char* argv[])
         {
             window.openMachine (static_cast<house::Part> (p));
             draw (juce::String ("machine-") + parts::all[static_cast<std::size_t> (p)].name);
+            if (window.machine->panel != nullptr)
+            {
+                window.machine->showPanel (true);
+                draw (juce::String ("sound-") + parts::all[static_cast<std::size_t> (p)].name);
+            }
         }
         window.openMachine (house::drumPart);
         for (const auto kit : { house::kit707, house::kit808 })

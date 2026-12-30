@@ -128,6 +128,7 @@ private:
     std::array<float, numDrums> drumLevels {};
     Bass bass;
     Lead lead;
+    Stages bassStages, leadStages;
     Voices sampler;
     std::array<Tone, numParts> tones;
     Delay echo;

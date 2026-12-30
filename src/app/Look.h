@@ -49,6 +49,8 @@ public:
     void drawButtonBackground (juce::Graphics&, juce::Button&, const juce::Colour&, bool highlighted, bool down) override;
     void drawButtonText (juce::Graphics&, juce::TextButton&, bool highlighted, bool down) override;
     juce::Font getPopupMenuFont() override;
+    int getSliderThumbRadius (juce::Slider&) override { return 16; } // half a cap, so all of it fits at the ends
+    juce::Font getSliderPopupFont (juce::Slider&) override;
     juce::Font getTextButtonFont (juce::TextButton&, int) override;
     void drawPopupMenuBackground (juce::Graphics&, int width, int height) override;
 };

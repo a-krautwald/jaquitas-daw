@@ -1,7 +1,7 @@
 #pragma once
 
 #include "Project.h"
-#include "Space.h"
+#include "Stages.h"
 
 namespace house
 {
@@ -138,10 +138,15 @@ inline double corner (double phase, double step)
 
 inline double pitchOf (int midiNote) { return 440.0 * std::exp2 ((midiNote - 69) / 12.0); }
 
+/** The Sweep knob makes the bite of a note up to eight times shorter or longer. In the middle it goes with the length of the note. */
+inline double sweepTime (float knob) { return std::pow (64.0, static_cast<double> (knob) - 0.5); }
+
 /** One note at a time through a resonant low-pass filter, in the manner of the small silver box behind acid house. */
 class Bass
 {
 public:
+    static double lengthInSeconds (float knob) { return 0.05 + 0.75 * static_cast<double> (knob * knob); }
+
     void prepare (double newRate)
     {
         rate = newRate;
@@ -154,7 +159,10 @@ public:
     {
         filter.fill (0.0);
         phase = 0.25;
+        other = 0.6;
+        under = 0.0;
         amp = ampTarget = sweep = 0.0f;
+        envelope.stop();
         blocker.set (12.0, rate);
         blocker.reset();
         isPlaying = false;
@@ -163,64 +171,93 @@ public:
     void set (const BassSound& s)
     {
         sound = s;
-        ampDecay = static_cast<float> (std::exp (-1.0 / ((0.05 + 0.75 * s.length * s.length) * rate)));
-        sweepDecay = static_cast<float> (std::exp (-1.0 / ((0.04 + 0.3 * s.length) * rate)));
+        envelope.setRate (rate);
+        envelope.set (s.attack, std::exp (-1.0 / (lengthInSeconds (s.length) * rate)), s.sustain, s.release);
+        sweepDecay = static_cast<float> (std::exp (-1.0 / ((0.04 + 0.3 * s.length) * sweepTime (s.sweep) * rate)));
         if (! isPlaying)
         {
             brightness = s.brightness;
             squelch = s.squelch;
+            fat = s.fat;
+            sub = s.sub;
         }
     }
 
-    void play (const NoteStep& step)
+    /** The note is held for this many samples, if it has any sustain. */
+    void play (const NoteStep& step, int held)
     {
-        const auto hz = pitchOf (lowestNote + scale[static_cast<std::size_t> (step.note)]);
+        const auto hz = pitchOf (lowestNote + 12 * sound.octave + scale[static_cast<std::size_t> (step.note)]);
         const auto glides = step.slide && isPlaying && ampTarget > 0.02f;
         targetStep = hz / rate;
         glide = glides ? 1.0 - std::exp (-1.0 / (0.028 * rate)) : 1.0;
         accent = step.accent;
         if (glides)
-            ampTarget = std::max (ampTarget, 0.7f);
+            envelope.carryOn (0.7, held);
         else
         {
-            ampTarget = step.accent ? 1.0f : 0.75f;
+            envelope.start (step.accent ? 1.0 : 0.75, held);
             sweep = step.accent ? 1.35f : 1.0f;
         }
         isPlaying = true;
     }
 
-    void release() { isPlaying = false; }
+    void release()
+    {
+        isPlaying = false;
+        envelope.stop();
+    }
 
     float next()
     {
-        ampTarget *= isPlaying ? ampDecay : 0.0f;
+        ampTarget = static_cast<float> (envelope.next());
         amp += smoothing * (ampTarget - amp);
-        sweep *= sweepDecay;
+        if (! envelope.isRising()) // so a slow note still opens up
+            sweep *= sweepDecay;
         phaseStep += glide * (targetStep - phaseStep);
         brightness += knobSmoothing * (sound.brightness - brightness);
         squelch += knobSmoothing * (sound.squelch - squelch);
+        fat += knobSmoothing * (sound.fat - fat);
+        sub += knobSmoothing * (sound.sub - sub);
         if (amp < 1.0e-6f && ampTarget < 1.0e-6f)
             return 0.0f;
 
-        phase += phaseStep;
-        if (phase >= 1.0)
-            phase -= 1.0;
-        double wave = 0.0;
-        if (sound.wave == 1)
-            wave = 0.8 * (2.0 * phase - 1.0 - corner (phase, phaseStep));
-        else
+        const auto forward = [] (double& p, double by)
         {
-            const auto half = phase < 0.5 ? phase + 0.5 : phase - 0.5;
-            wave = 0.42 * ((phase < 0.5 ? 1.0 : -1.0) + corner (phase, phaseStep) - corner (half, phaseStep)) + 0.55 * std::sin (2.0 * pi * phase);
-        }
+            p += by;
+            if (p >= 1.0)
+                p -= 1.0;
+        };
+        forward (phase, phaseStep);
+        auto wave = shape (phase, phaseStep);
+        const auto thick = static_cast<double> (fat);
+        const auto drifting = phaseStep * (1.0 + 0.004 + 0.008 * thick);
+        forward (other, drifting);
+        if (fat > 0.001f)
+            wave = (wave + thick * shape (other, drifting)) / (1.0 + 0.5 * thick);
+        forward (under, 0.5 * phaseStep);
 
         const auto resonance = std::min (3.75, 3.6 * static_cast<double> (squelch) + (accent ? 0.3 * static_cast<double> (squelch) : 0.0));
         const auto octaves = 7.0 * static_cast<double> (brightness) + 5.0 * static_cast<double> (sound.bite * sweep);
         const auto cutoff = std::min (65.0 * std::exp2 (octaves), std::min (12000.0, 0.4 * rate));
-        return 0.95f * amp * blocker.highPass (static_cast<float> (lowPass (wave, cutoff, resonance)));
+        // The octave below goes round the filter, so the floor doesn't move with it.
+        const auto low = 0.6 * static_cast<double> (sub) * std::sin (2.0 * pi * under);
+        return 0.95f * amp * blocker.highPass (static_cast<float> (lowPass (wave, cutoff, resonance) + low));
     }
 
 private:
+    double shape (double at, double step) const
+    {
+        const auto half = at < 0.5 ? at + 0.5 : at - 0.5;
+        const auto box = [&] { return (at < 0.5 ? 1.0 : -1.0) + corner (at, step) - corner (half, step); };
+        switch (sound.wave)
+        {
+            case BassSound::saw:      return 0.8 * (2.0 * at - 1.0 - corner (at, step));
+            case BassSound::square:   return 0.62 * box();
+            case BassSound::triangle: return 0.95 * (4.0 * std::abs (at - 0.5) - 1.0); // its overtones fade too fast to need rounding
+            default:                  return 0.42 * box() + 0.55 * std::sin (2.0 * pi * at);
+        }
+    }
+
     /** Four gentle filters in a row with feedback around them. Solved without a delay in the loop, so it stays in tune. */
     double lowPass (double x, double hz, double k)
     {
@@ -237,11 +274,12 @@ private:
     }
 
     BassSound sound;
+    Envelope envelope;
     std::array<double, 4> filter {};
     OnePole blocker;
-    double rate = 48000.0, phase = 0.0, phaseStep = 0.001, targetStep = 0.001, glide = 1.0;
-    float amp = 0.0f, ampTarget = 0.0f, ampDecay = 0.0f, sweep = 0.0f, sweepDecay = 0.0f, smoothing = 1.0f, knobSmoothing = 1.0f;
-    float brightness = 0.0f, squelch = 0.0f;
+    double rate = 48000.0, phase = 0.0, other = 0.6, under = 0.0, phaseStep = 0.001, targetStep = 0.001, glide = 1.0;
+    float amp = 0.0f, ampTarget = 0.0f, sweep = 0.0f, sweepDecay = 0.0f, smoothing = 1.0f, knobSmoothing = 1.0f;
+    float brightness = 0.0f, squelch = 0.0f, fat = 0.0f, sub = 0.0f;
     bool accent = false, isPlaying = false;
 };
 
@@ -249,6 +287,8 @@ private:
 class Lead
 {
 public:
+    static double lengthInSeconds (float knob) { return 0.06 + 1.7 * static_cast<double> (knob * knob); }
+
     void prepare (double newRate)
     {
         rate = newRate;
@@ -261,9 +301,15 @@ public:
             c.isActive = false;
     }
 
-    void set (const LeadSound& s) { sound = s; }
+    void set (const LeadSound& s)
+    {
+        sound = s;
+        for (auto& c : chords)
+            shape (c); // what's sounding follows the knobs
+    }
 
-    void play (const NoteStep& step)
+    /** The note is held for this many samples, if it has any sustain. */
+    void play (const NoteStep& step, int held)
     {
         release();
         latest = (latest + 1) % chords.size();
@@ -275,15 +321,15 @@ public:
         for (std::size_t i = 0; i < c.size; ++i)
         {
             const auto degree = step.note + 2 * static_cast<int> (i); // every other note of the scale makes a chord
-            const auto midi = lowestNote + (sound.chords ? 24 : 36) + scale[static_cast<std::size_t> (degree % 7)] + 12 * (degree / 7);
+            const auto midi = lowestNote + (sound.chords ? 24 : 36) + 12 * sound.octave + scale[static_cast<std::size_t> (degree % 7)] + 12 * (degree / 7);
             c.notes[i].step = pitchOf (midi) / rate;
             c.notes[i].phase = 0.21 * static_cast<double> (i);
             c.notes[i].other = 0.5 + 0.13 * static_cast<double> (i);
         }
         c.gain = (step.accent ? 0.3f : 0.22f) * (sound.chords ? 1.0f : 1.7f);
-        const auto length = 0.06 + 1.7 * static_cast<double> (sound.length * sound.length);
-        c.decay = std::exp (-1.0 / (length * rate));
-        c.hold = static_cast<int> (length * rate);
+        c.envelope.setRate (rate);
+        shape (c);
+        c.envelope.start (1.0, held);
     }
 
     void release()
@@ -316,49 +362,80 @@ private:
         std::array<Note, 4> notes {};
         std::size_t size = 0;
         std::array<std::array<Biquad, 2>, 2> filters;
-        double level = 1.0, decay = 0.0, attack = 0.0, fade = 1.0;
+        Envelope envelope;
+        double level = 1.0, sweep = 1.0, sweepDecay = 1.0, attack = 0.0, fade = 1.0, fadeStep = 0.0;
         float gain = 0.0f;
         int wave = 0, hold = 0, age = 0;
         bool isActive = false, isReleased = false;
     };
+
+    void shape (Chord& c) const
+    {
+        // An organ stays as loud until it's let go. The others are struck, and fade.
+        const auto isOrgan = c.wave == LeadSound::organ;
+        const auto length = lengthInSeconds (sound.length);
+        c.envelope.set (sound.attack, isOrgan ? 1.0 : std::exp (-1.0 / (length * rate)), sound.sustain, sound.release);
+        c.hold = static_cast<int> (length * rate);
+        c.sweepDecay = isOrgan ? std::exp (-std::max (0.0, 1.0 - 2.0 * static_cast<double> (sound.sweep)) / (0.1 * rate))
+                               : std::exp (-1.0 / (length * sweepTime (sound.sweep) * rate));
+        // The note before makes way for the next one, but not so abruptly when it has a tail.
+        c.fadeStep = 1.0 / ((0.012 + std::min (0.13, static_cast<double> (sound.sustain) * Envelope::releaseSeconds (sound.release))) * rate);
+    }
 
     Stereo render (Chord& c)
     {
         const auto tone = static_cast<double> (sound.tone);
         if (c.age % 16 == 0)
         {
-            const auto sweep = c.wave == LeadSound::stab ? 2.4 * c.level : 0.8 * c.level;
-            const auto hz = 350.0 * std::exp2 (4.2 * tone + sweep + (c.wave == LeadSound::stab ? 0.0 : 1.4));
+            const auto isBright = c.wave == LeadSound::saw || c.wave == LeadSound::square;
+            const auto sweep = (isBright ? 4.8 : 1.6) * static_cast<double> (sound.bite) * c.sweep;
+            const auto hz = 350.0 * std::exp2 (4.2 * tone + sweep + (isBright ? 0.0 : 1.4));
+            const auto squelch = 9.0 * static_cast<double> (sound.squelch * sound.squelch);
             for (auto& side : c.filters)
             {
                 side[0].lowPass (std::min (hz, 18000.0), rate, 0.54);
-                side[1].lowPass (std::min (hz, 18000.0), rate, c.wave == LeadSound::stab ? 1.9 : 1.1);
+                side[1].lowPass (std::min (hz, 18000.0), rate, (isBright ? 1.9 : 1.1) + squelch);
             }
         }
 
+        // From one voice, by way of the detuning that suits the wave, to very wide
+        const auto fat = static_cast<double> (sound.fat), extra = std::max (0.0, fat - 0.5);
+        const auto usual = c.wave == LeadSound::keys ? 0.0011 : c.wave == LeadSound::organ ? 0.0 : 0.0035;
+        const auto detune = 2.0 * std::min (0.5, fat) * usual + 0.018 * extra;
         double left = 0.0, right = 0.0;
         for (std::size_t i = 0; i < c.size; ++i)
         {
             auto& n = c.notes[i];
-            const auto detune = c.wave == LeadSound::stab ? 0.0035 : c.wave == LeadSound::keys ? 0.0011 : 0.0;
             const auto a = n.step * (1.0 + detune), b = n.step * (1.0 - detune);
             n.phase += a;
             n.other += b;
             n.phase -= std::floor (n.phase);
             n.other -= std::floor (n.other);
-            if (c.wave == LeadSound::stab)
+            const auto pair = [&left, &right] (double x, double y)
             {
-                const auto x = 2.0 * n.phase - 1.0 - corner (n.phase, a), y = 2.0 * n.other - 1.0 - corner (n.other, b);
                 left += 0.6 * x + 0.3 * y;
                 right += 0.3 * x + 0.6 * y;
+            };
+            if (c.wave == LeadSound::saw)
+                pair (2.0 * n.phase - 1.0 - corner (n.phase, a), 2.0 * n.other - 1.0 - corner (n.other, b));
+            else if (c.wave == LeadSound::square)
+            {
+                const auto box = [] (double at, double step) { return 0.7 * ((at < 0.5 ? 1.0 : -1.0) + corner (at, step) - corner (at < 0.5 ? at + 0.5 : at - 0.5, step)); };
+                pair (box (n.phase, a), box (n.other, b));
             }
+            else if (c.wave == LeadSound::triangle)
+                pair (1.3 * (4.0 * std::abs (n.phase - 0.5) - 1.0), 1.3 * (4.0 * std::abs (n.other - 0.5) - 1.0));
             else if (c.wave == LeadSound::organ)
             {
-                const auto w = 2.0 * pi * n.phase;
                 const auto knock = std::exp (-c.age / (0.03 * rate));
-                const auto x = 0.8 * std::sin (w) + 0.55 * std::sin (2.0 * w) + 0.35 * tone * std::sin (3.0 * w) + 0.3 * tone * std::sin (4.0 * w) + 0.5 * knock * std::sin (6.0 * w);
+                const auto pipes = [tone, knock] (double at)
+                {
+                    const auto w = 2.0 * pi * at;
+                    return 0.8 * std::sin (w) + 0.55 * std::sin (2.0 * w) + 0.35 * tone * std::sin (3.0 * w) + 0.3 * tone * std::sin (4.0 * w) + 0.5 * knock * std::sin (6.0 * w);
+                };
+                const auto x = pipes (n.phase);
                 left += x;
-                right += x;
+                right += extra > 0.0 ? x + 2.0 * extra * (pipes (n.other) - x) : x;
             }
             else
             {
@@ -371,13 +448,16 @@ private:
 
         ++c.age;
         c.attack = std::min (1.0, c.attack + 1.0 / (0.002 * rate));
-        if (c.wave != LeadSound::organ)
-            c.level *= c.decay;
-        else if (c.age > c.hold)
-            c.isReleased = true;
+        if (! c.envelope.isRising())
+        {
+            c.sweep *= c.sweepDecay;
+            if (c.wave == LeadSound::organ && --c.hold < 0)
+                c.envelope.fadePluck (1.0 / (0.012 * rate));
+        }
+        c.level = c.envelope.next();
         if (c.isReleased)
-            c.fade -= 1.0 / (0.012 * rate);
-        if (c.fade <= 0.0 || c.level < 1.0e-5)
+            c.fade -= c.fadeStep;
+        if (c.fade <= 0.0 || (c.level < 1.0e-5 && ! c.envelope.isRising()))
         {
             c.isActive = false;
             return {};

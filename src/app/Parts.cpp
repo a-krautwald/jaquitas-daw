@@ -47,13 +47,14 @@ std::vector<Knob> knobsOf (house::Part part)
             return { { "Brightness", "Dark to the left, bright to the right", [] (Settings& s) -> float& { return s.lead.tone; } },
                      { "Length", "Short stabs, or long chords", [] (Settings& s) -> float& { return s.lead.length; } }, echo, room };
         case house::samplerPart:
-            return { { "Pitch", "An octave down to an octave up", [] (Settings& s) -> float& { return s.sampler.pitch; } },
+            return { { "Pitch", "An octave down to an octave up", [] (Settings& s) -> float& { return s.sampler.pitch; }, true },
                      { "Length", "Cuts the sound shorter", [] (Settings& s) -> float& { return s.sampler.length; } },
                      { "Start", "Skips the beginning of the sound", [] (Settings& s) -> float& { return s.sampler.start; } }, echo, room };
         case house::drumPart:
         case house::numParts: break;
     }
-    return { { "Swing", "Straight to the left, more shuffle to the right. It goes for every part", [] (Settings& s) -> float& { return s.swing; } }, echo, room };
+    return { { "Pitch", "The whole kit, an octave down to an octave up. Each drum has its own knob as well", [] (Settings& s) -> float& { return s.drumPitch; }, true },
+             { "Swing", "Straight to the left, more shuffle to the right. It goes for every part", [] (Settings& s) -> float& { return s.swing; } }, echo, room };
 }
 
 std::vector<Knob> mixerOf (house::Part part)

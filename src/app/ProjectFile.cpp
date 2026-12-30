@@ -6,13 +6,13 @@ using namespace house;
 
 namespace
 {
-constexpr int currentFormat = 1;
+constexpr int currentFormat = 2; // 2 added the sound page of the synths, and the pitch of the kit
 constexpr juce::int64 largestText = 4 << 20, largestWav = 256 << 20;
 const std::array<const char*, numDrums> drumIds { "kick", "clap", "snare", "closedHat", "openHat", "percussion" };
 const std::array<const char*, numParts> partIds { "drums", "bass", "lead", "sampler" };
 const std::array<const char*, numKits> kitIds { "707", "808", "909" };
-const std::array<const char*, 2> waveIds { "deep", "acid" };
-const std::array<const char*, LeadSound::numWaves> leadIds { "stab", "organ", "keys" };
+const std::array<const char*, BassSound::numWaves> waveIds { "deep", "acid", "square", "triangle" };
+const std::array<const char*, LeadSound::numWaves> leadIds { "stab", "organ", "keys", "square", "triangle" };
 const juce::String samplerWav { "samples/sampler.wav" };
 
 juce::String wavName (std::size_t drum) { return juce::String ("samples/") + drumIds[drum] + ".wav"; }
@@ -56,6 +56,28 @@ juce::String write (const std::array<std::int8_t, numBars>& bars)
     return text.trimCharactersAtEnd (".");
 }
 
+/** What the two synths have in common, by the names in the file. */
+template <typename Sound, typename Use>
+void forShared (Sound& s, Use&& use)
+{
+    use ("length", s.length);
+    use ("squelch", s.squelch);
+    use ("fat", s.fat);
+    use ("sweep", s.sweep);
+    use ("attack", s.attack);
+    use ("sustain", s.sustain);
+    use ("release", s.release);
+    use ("drive", s.drive);
+    use ("chorus", s.chorus);
+}
+
+template <typename Sound>
+void writeShared (juce::DynamicObject& to, const Sound& s)
+{
+    forShared (s, [&to] (const char* name, float value) { to.setProperty (name, value); });
+    to.setProperty ("octave", s.octave);
+}
+
 juce::var write (const Project& project)
 {
     const auto& s = project.settings;
@@ -77,6 +99,11 @@ juce::var write (const Project& project)
             entry.getDynamicObject()->setProperty ("sample", nameOf (*project.samples[d]));
         sounds->setProperty (drumIds[d], entry);
     }
+
+    const auto bass = object ({ { "wave", waveIds[static_cast<std::size_t> (s.bass.wave)] }, { "brightness", s.bass.brightness }, { "bite", s.bass.bite }, { "sub", s.bass.sub } });
+    writeShared (*bass.getDynamicObject(), s.bass);
+    const auto lead = object ({ { "wave", leadIds[static_cast<std::size_t> (s.lead.wave)] }, { "chords", s.lead.chords }, { "tone", s.lead.tone }, { "bite", s.lead.bite } });
+    writeShared (*lead.getDynamicObject(), s.lead);
 
     auto* parts = new juce::DynamicObject();
     for (std::size_t p = 0; p < partIds.size(); ++p)
@@ -103,10 +130,8 @@ juce::var write (const Project& project)
                      { "bpm", s.bpm }, { "swing", s.swing }, { "pump", s.pump }, { "volume", s.volume },
                      { "parts", parts },
                      { "kit", kitIds[static_cast<std::size_t> (s.kit)] },
-                     { "drums", sounds }, { "drumLoops", drumLoops },
-                     { "bass", object ({ { "wave", waveIds[static_cast<std::size_t> (s.bass.wave)] }, { "brightness", s.bass.brightness }, { "squelch", s.bass.squelch },
-                                         { "bite", s.bass.bite }, { "length", s.bass.length } }) },
-                     { "lead", object ({ { "wave", leadIds[static_cast<std::size_t> (s.lead.wave)] }, { "chords", s.lead.chords }, { "tone", s.lead.tone }, { "length", s.lead.length } }) },
+                     { "drumPitch", s.drumPitch }, { "drums", sounds }, { "drumLoops", drumLoops },
+                     { "bass", bass }, { "lead", lead },
                      { "sampler", sampler } });
 }
 
@@ -135,6 +160,14 @@ void read (int& value, const juce::var& from, const char* name, const std::array
             value = static_cast<int> (i);
 }
 
+template <typename Sound>
+void readShared (Sound& s, const juce::var& from)
+{
+    forShared (s, [&from] (const char* name, float& value) { read (value, from, name); });
+    if (from["octave"].isInt())
+        s.octave = juce::jlimit (-1, 1, static_cast<int> (from["octave"]));
+}
+
 void read (Settings& s, const juce::var& from)
 {
     read (s.bpm, from, "bpm", Settings::slowest, Settings::fastest);
@@ -142,6 +175,7 @@ void read (Settings& s, const juce::var& from)
     read (s.pump, from, "pump");
     read (s.volume, from, "volume");
     read (s.kit, from, "kit", kitIds);
+    read (s.drumPitch, from, "drumPitch");
 
     for (std::size_t p = 0; p < partIds.size(); ++p)
     {
@@ -188,14 +222,15 @@ void read (Settings& s, const juce::var& from)
     const auto& bass = from["bass"];
     read (s.bass.wave, bass, "wave", waveIds);
     read (s.bass.brightness, bass, "brightness");
-    read (s.bass.squelch, bass, "squelch");
     read (s.bass.bite, bass, "bite");
-    read (s.bass.length, bass, "length");
+    read (s.bass.sub, bass, "sub");
+    readShared (s.bass, bass);
 
     const auto& lead = from["lead"];
     read (s.lead.wave, lead, "wave", leadIds);
     read (s.lead.tone, lead, "tone");
-    read (s.lead.length, lead, "length");
+    read (s.lead.bite, lead, "bite");
+    readShared (s.lead, lead);
     if (lead["chords"].isBool())
         s.lead.chords = lead["chords"];
 

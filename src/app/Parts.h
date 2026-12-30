@@ -33,6 +33,7 @@ struct Knob
     const char* name;
     juce::String help;
     std::function<float& (house::Settings&)> value;
+    bool isPitch = false; // shown in semitones
 };
 /** The knobs of a machine. */
 std::vector<Knob> knobsOf (house::Part);
