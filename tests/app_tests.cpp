@@ -365,6 +365,7 @@ public:
         view->setBounds (0, 0, MainComponent::width, MainComponent::height);
         view->addToDesktop (0);
         view->setVisible (true);
+        screen = std::make_unique<juce::VBlankAttachment> (view.get(), [this] { ++frames; });
         studio.engine.prepare (48000.0);
         startTimer (4);
         juce::MessageManager::getInstance()->runDispatchLoop();
@@ -386,28 +387,28 @@ private:
             window->song.setComponentEffect (&song);
             studio.beginChange();
         }
-        if (at > 600.0 && at < 1500.0)
+        if (at > 600.0 && at < 2200.0)
         {
             turn (knob);
             // The first turn also changes Undo and the display, and what's between them counts as painted.
-            if (at > 700.0 && ! std::exchange (hasReset, true))
-                turned.times = other.times = song.times = 0;
+            if (at > 1100.0 && ! std::exchange (hasReset, true))
+                turned.times = other.times = song.times = frames = 0;
         }
-        if (at > 1600.0 && ! studio.engine.isPlaying())
+        if (at > 2300.0 && ! studio.engine.isPlaying())
         {
-            check (turned.times > 10 && other.times == 0 && song.times == 0, "turning a knob paints the knob (" + juce::String (turned.times) + " times) and nothing else");
+            check (turned.times > 10 && other.times == 0 && song.times == 0, "turning a knob paints the knob and nothing else: " + juce::String (turned.times) + ", " + juce::String (other.times) + " and " + juce::String (song.times) + " times in " + juce::String (frames) + " frames");
             window->song.setComponentEffect (nullptr);
             studio.setPlaysTrack (true);
             studio.engine.seek (40);
             studio.engine.play();
         }
-        if (at > 1800.0)
+        if (at > 2500.0)
         {
             turn (knob);
             if (const auto x = window->song.needleX(); std::exchange (needle, x) != x)
                 ++moves;
         }
-        if (at > 5000.0)
+        if (at > 5700.0)
         {
             stopTimer();
             // Three seconds are a bar and a half, and a bar is six to seven pixels wide.
@@ -423,11 +424,12 @@ private:
     const Scratch scratch;
     Studio studio { scratch.folders() };
     std::unique_ptr<ScaledView> view;
+    std::unique_ptr<juce::VBlankAttachment> screen;
     MainComponent* window = nullptr;
     Counter turned, other, song;
     const double start = juce::Time::getMillisecondCounterHiRes();
     double last = start;
-    int turns = 0, moves = 0, needle = 0;
+    int turns = 0, moves = 0, needle = 0, frames = 0;
     bool isCounting = false, hasReset = false;
 };
 
