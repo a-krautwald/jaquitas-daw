@@ -417,15 +417,17 @@ private:
             window->song.setComponentEffect (&song);
             studio.beginChange();
         }
-        if (at > 600.0 && at < 2200.0)
+        if (at > 600.0 && playedAt <= 0.0)
         {
             turn (knob);
             // The first turn also changes Undo and the display, and what's between them counts as painted.
             if (at > 1100.0 && ! std::exchange (hasReset, true))
                 turned.times = other.times = song.times = frames = 0;
         }
-        if (at > 2300.0 && ! studio.engine.isPlaying())
+        // A busy machine draws few frames, and one paint of the whole window would then weigh too much. So it goes on until there are enough.
+        if (at > 2300.0 && playedAt <= 0.0 && (turned.times >= 30 || at > 20000.0))
         {
+            playedAt = at;
             // Windows itself may ask for the whole window once in a while.
             check (turned.times > 10 && 10 * other.times < turned.times && 10 * song.times < turned.times, "turning a knob paints the knob and nothing else: " + juce::String (turned.times) + ", " + juce::String (other.times) + " and " + juce::String (song.times) + " times in " + juce::String (frames) + " frames");
             window->song.setComponentEffect (nullptr);
@@ -433,13 +435,13 @@ private:
             studio.engine.seek (40);
             studio.engine.play();
         }
-        if (at > 2500.0)
+        if (playedAt > 0.0 && at > playedAt + 200.0)
         {
             turn (knob);
             if (const auto x = window->song.needleX(); std::exchange (needle, x) != x)
                 ++moves;
         }
-        if (at > 5700.0)
+        if (playedAt > 0.0 && at > playedAt + 3400.0)
         {
             stopTimer();
             // Three seconds are a bar and a half, and a bar is six to seven pixels wide.
@@ -459,7 +461,7 @@ private:
     MainComponent* window = nullptr;
     Counter turned, other, song;
     const double start = juce::Time::getMillisecondCounterHiRes();
-    double last = start;
+    double last = start, playedAt = 0.0;
     int turns = 0, moves = 0, needle = 0, frames = 0;
     bool isCounting = false, hasReset = false;
 };
