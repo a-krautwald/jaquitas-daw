@@ -92,6 +92,7 @@ if(JAQUITAS_BUILD_APP)
     target_link_libraries(app_tests PRIVATE studio_app)
     add_test(NAME app_tests COMMAND app_tests)
     add_test(NAME app_smoothness COMMAND app_tests smoothness)
+    set_tests_properties(app_smoothness PROPERTIES RUN_SERIAL TRUE) # it counts frames, so nothing else should want the processor
 
     # Has the real app replaced while it's running, by a package as it's published.
     juce_add_console_app(update_tests)
