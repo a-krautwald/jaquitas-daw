@@ -3,6 +3,7 @@
 #include "Drums.h"
 
 #include <type_traits>
+#include <utility>
 
 namespace house
 {
@@ -46,6 +47,9 @@ void Engine::prepare (double sampleRate)
     for (auto& voices : drumVoices)
         voices.stop();
     sampler.stop();
+    samplerLoop.stop();
+    previewSound.stop();
+    previewLoop.stop();
     playing = false;
     sinceKick = 1.0e9;
     for (std::size_t i = 0; i < drumLevels.size(); ++i)
@@ -74,6 +78,7 @@ void Engine::set (const Project& project)
     for (std::size_t i = 0; i < wanted.drums.size(); ++i)
         keep (wanted.drums[i], project.samples[i], kit[i]);
     keep (wanted.sampler, project.samplerSound, voice);
+    wanted.preview = previewed;
 
     lock.enter();
     newSettings = project.settings;
@@ -84,6 +89,19 @@ void Engine::set (const Project& project)
 
     // Samples that nothing else refers to any more are freed here, so that the audio thread never has to.
     std::erase_if (kept, [] (const SamplePtr& s) { return s.use_count() == 1; });
+}
+
+void Engine::preview (SamplePtr sound)
+{
+    if (sound != nullptr)
+        kept.push_back (sound);
+    previewed = std::move (sound);
+    auto wanted = previewed;
+    lock.enter();
+    std::swap (newSounds.preview, wanted);
+    ++newPreview;
+    changed = true;
+    lock.exit();
 }
 
 void Engine::play() { shouldPlay = true; }
@@ -127,7 +145,10 @@ void Engine::takeChanges()
         sounds = newSounds;
         changed = false;
     }
+    const auto isNewPreview = std::exchange (shownPreview, newPreview) != newPreview;
     lock.exit();
+    if (isNewPreview)
+        playPreview();
     if (isNew)
     {
         bass.set (settings.bass);
@@ -164,29 +185,86 @@ void Engine::playNote (Part part, const NoteStep& note)
 {
     if (note.note < 0 || note.note >= numNotes)
         return;
+    if (part == samplerPart)
+        return playSampler (note, ! playing);
     const auto held = static_cast<int> (15.0 / static_cast<double> (settings.bpm) * rate); // a step
     if (part == bassPart)
         bass.play (note, held);
     else if (part == leadPart)
         lead.play (note, held);
-    else if (part == samplerPart)
+}
+
+void Engine::playSampler (const NoteStep& note, bool isTried)
+{
+    const auto& s = settings.sampler;
+    const auto velocity = note.accent ? 1.0f : 0.8f, tuned = std::round (semitonesOf (s.pitch));
+    const auto row = static_cast<float> (note.note);
+    if (const auto& sound = sounds.sampler; sound != nullptr && sound->isLoop())
     {
-        const auto& s = settings.sampler;
-        Playback p;
-        p.velocity = note.accent ? 1.0f : 0.8f;
-        p.semitones = std::round (semitonesOf (s.pitch));
-        p.length = s.length;
-        p.from = 0.95f * s.start;
+        // Each step comes in where the music is in the loop, so it's in time whichever steps are lit. Start moves it by whole steps.
+        const auto beats = static_cast<double> (sound->numBeats());
+        const auto start = std::floor (static_cast<double> (s.start) * (beats * stepsInBeat - 1.0) + 0.5) / stepsInBeat;
+        LoopPlayback p { velocity, tuned, s.length };
         if (s.chops)
         {
-            const auto size = (1.0f - p.from) / static_cast<float> (numNotes);
-            p.from += size * static_cast<float> (note.note);
-            p.to = note.note == numNotes - 1 ? 1.0f : p.from + size;
+            const auto size = (beats - start) / numNotes;
+            p.from = start + size * static_cast<double> (note.note);
+            p.to = p.from + size;
+            p.repeats = false;
         }
         else
+        {
             p.semitones += static_cast<float> (scale[static_cast<std::size_t> (note.note)]);
-        sampler.play (sounds.sampler, p, rate);
+            p.repeats = ! isTried;
+            p.from = isTried ? start : std::fmod (placeIn (*sound) + start, beats);
+            p.to = beats;
+        }
+        sampler.release();
+        samplerLoop.play (sound, p, rate);
+        return;
     }
+    Playback p;
+    p.velocity = velocity;
+    p.semitones = tuned;
+    p.length = s.length;
+    p.from = 0.95f * s.start;
+    if (s.chops)
+    {
+        const auto size = (1.0f - p.from) / static_cast<float> (numNotes);
+        p.from += size * row;
+        p.to = note.note == numNotes - 1 ? 1.0f : p.from + size;
+    }
+    else
+        p.semitones += static_cast<float> (scale[static_cast<std::size_t> (note.note)]);
+    samplerLoop.release();
+    sampler.play (sounds.sampler, p, rate);
+}
+
+void Engine::playPreview()
+{
+    previewSound.release();
+    previewLoop.release();
+    const auto& sound = sounds.preview;
+    if (sound == nullptr)
+        return;
+    samplerLoop.release(); // makes way, and comes back in at the next bar
+    const auto tuned = std::round (semitonesOf (settings.sampler.pitch));
+    if (sound->isLoop())
+        previewLoop.play (sound, { 0.8f, tuned, 1.0f, playing ? std::fmod (beatInBar, static_cast<double> (sound->numBeats())) : 0.0, 0.0, true }, rate);
+    else
+        previewSound.play (sound, { 0.8f, tuned }, rate);
+}
+
+double Engine::placeIn (const Sample& loop) const { return std::fmod (samplerBars * static_cast<double> (beatsInBar) + beatInBar, static_cast<double> (loop.numBeats())); }
+
+int Engine::barsIntoLoop() const
+{
+    // In a track it's written down, so it's the same wherever playing starts.
+    auto before = 0;
+    const auto& bars = settings.song[samplerPart];
+    for (auto b = bar; b > 0 && b < numBars && bars[static_cast<std::size_t> (b - 1)] == bars[static_cast<std::size_t> (b)]; --b)
+        ++before;
+    return before;
 }
 
 void Engine::silence()
@@ -196,6 +274,28 @@ void Engine::silence()
     bass.release();
     lead.release();
     sampler.release();
+    samplerLoop.release();
+}
+
+std::optional<Engine::Loops> Engine::loopsIn (int number, Mode now) const
+{
+    if (now != Mode::loop && number >= (now == Mode::song ? lengthOf (settings.song) : numBars))
+        return {};
+    Loops in {};
+    for (std::size_t i = 0; i < in.size(); ++i)
+        in[i] = now == Mode::song   ? std::min (settings.song[i][static_cast<std::size_t> (number)], static_cast<std::int8_t> (numLoops - 1))
+                : settings.on[i] ? static_cast<std::int8_t> (std::clamp (settings.loop[i], 0, numLoops - 1))
+                                 : static_cast<std::int8_t> (-1);
+    return in;
+}
+
+bool Engine::samplerGoesOn() const
+{
+    const auto wanted = wantedBar.load();
+    const auto next = loopsIn (wanted >= 0 ? wanted : bar, wantedMode.load());
+    if (! next || (*next)[samplerPart] < 0)
+        return false;
+    return settings.noteLoops[samplerPart][static_cast<std::size_t> ((*next)[samplerPart])][0].note >= 0; // only a step at the start of the bar takes it along
 }
 
 bool Engine::startBar()
@@ -203,12 +303,12 @@ bool Engine::startBar()
     const auto now = wantedMode.load();
     if (const auto to = wantedBar.exchange (-1); to >= 0)
         bar = to;
-    if (now != Mode::loop && bar >= (now == Mode::song ? lengthOf (settings.song) : numBars))
+    const auto next = loopsIn (bar, now);
+    if (! next)
         return false;
-    for (std::size_t i = 0; i < loops.size(); ++i)
-        loops[i] = now == Mode::song   ? std::min (settings.song[i][static_cast<std::size_t> (bar)], static_cast<std::int8_t> (numLoops - 1))
-                   : settings.on[i] ? static_cast<std::int8_t> (std::clamp (settings.loop[i], 0, numLoops - 1))
-                                    : static_cast<std::int8_t> (-1);
+    beatInBar = 0.0;
+    samplerBars = now == Mode::song ? barsIntoLoop() : (*next)[samplerPart] == loops[samplerPart] ? samplerBars + 1 : 0;
+    loops = *next;
     show (bar, loops);
     if (now != Mode::loop)
         ++bar;
@@ -260,11 +360,16 @@ void Engine::process (float* left, float* right, int numSamples)
         {
             step = 0;
             untilNextStep = 0.0;
+            loops.fill (-1);
+            beatInBar = 0.0;
+            if (sounds.preview != nullptr && sounds.preview->isLoop())
+                playPreview(); // from the start, along with the rest
         }
         else
         {
             if (! ringsOut.exchange (false))
                 silence();
+            samplerLoop.release(); // which would never end by itself
             shownStep.store (-1, std::memory_order_relaxed);
             bar = currentBar().number; // carries on from the start of the bar it was in
             show (bar, { -1, -1, -1, -1 });
@@ -296,11 +401,13 @@ void Engine::process (float* left, float* right, int numSamples)
     constexpr std::array<float, numDrums> pan { 0.0f, 0.0f, 0.0f, 0.18f, 0.12f, -0.25f };
     const auto move = [this] (float& value, float target) { value += smoothing * (target - value); };
 
+    const auto beatsPerSample = static_cast<double> (settings.bpm) / 60.0 / rate;
     for (int n = 0; n < numSamples; ++n)
     {
         if (playing && untilNextStep <= 0.0 && step == 0 && ! startBar())
         {
             // The end of the track. The last sounds ring out, and it's back at the beginning.
+            samplerLoop.release();
             playing = false;
             shouldPlay = false;
             bar = 0;
@@ -309,9 +416,13 @@ void Engine::process (float* left, float* right, int numSamples)
         }
         if (playing)
         {
+            // Just before the bar is over, so that nothing is heard of what comes next in the loop
+            if (step == 0 && untilNextStep > 0.0 && untilNextStep <= 0.008 * rate && samplerLoop.isRepeating() && ! samplerGoesOn())
+                samplerLoop.release();
             if (untilNextStep <= 0.0)
                 startStep();
             untilNextStep -= 1.0;
+            beatInBar += beatsPerSample;
         }
 
         std::array<Stereo, numParts> parts;
@@ -325,7 +436,10 @@ void Engine::process (float* left, float* right, int numSamples)
         const auto low = bass.next();
         parts[bassPart] = bassStages.process ({ low, low }, settings.bass.drive, settings.bass.chorus);
         parts[leadPart] = leadStages.process (lead.next(), settings.lead.drive, settings.lead.chorus);
-        parts[samplerPart] = sampler.next();
+        const auto once = sampler.next(), round = samplerLoop.next (beatsPerSample), tried = previewSound.next(), triedRound = previewLoop.next (beatsPerSample);
+        parts[samplerPart] = { tried.left + triedRound.left, tried.right + triedRound.right };
+        if (sounds.preview == nullptr)
+            parts[samplerPart] = { parts[samplerPart].left + once.left + round.left, parts[samplerPart].right + once.right + round.right };
 
         move (volume, wantedVolume);
         move (pump, settings.pump);
@@ -354,6 +468,7 @@ void Engine::process (float* left, float* right, int numSamples)
         left[n] = out.left;
         right[n] = out.right;
     }
+    shownPlace.store (static_cast<float> (previewLoop.place()), std::memory_order_relaxed);
     for (std::size_t i = 0; i < loudest.size(); ++i)
         if (loudest[i] > peaks[i].load (std::memory_order_relaxed))
             peaks[i].store (loudest[i]);

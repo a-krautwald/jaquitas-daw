@@ -212,13 +212,34 @@ juce::Result Studio::loadSample (Drum drum, const juce::File& source)
     return loaded;
 }
 
-juce::Result Studio::loadSamplerSound (const juce::File& source)
+void Studio::setSamplerSound (SamplePtr sound)
 {
-    SamplePtr sample;
-    const auto loaded = projectfile::loadSample (sample, source);
-    if (loaded.wasOk())
-        setSample (current.samplerSound, sample);
-    return loaded;
+    if (sound == nullptr)
+        return;
+    beginChange();
+    // Steps that were made for another kind of sound would only play bits of it, so it gets a loop of the sampler to itself if there's an empty one.
+    if (sound->isLoop() && (current.samplerSound == nullptr || ! current.samplerSound->isLoop()))
+    {
+        auto& s = current.settings;
+        const auto isEmpty = [&s] (int loop)
+        {
+            const auto& steps = s.noteLoops[samplerPart][static_cast<std::size_t> (loop)];
+            return std::all_of (steps.begin(), steps.end(), [] (const NoteStep& n) { return n.note < 0; });
+        };
+        auto chosen = s.loop[samplerPart];
+        for (int loop = 0; loop < numLoops && ! isEmpty (chosen); ++loop)
+            if (isEmpty (loop))
+                chosen = loop;
+        if (isEmpty (chosen))
+        {
+            s.loop[samplerPart] = chosen;
+            s.noteLoops[samplerPart][static_cast<std::size_t> (chosen)][0].note = 0;
+            s.sampler.chops = false;
+            s.on[samplerPart] = true;
+        }
+    }
+    current.samplerSound = std::move (sound);
+    changed();
 }
 
 void Studio::removeSample (Drum drum) { setSample (current.samples[static_cast<std::size_t> (drum)], nullptr); }

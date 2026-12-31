@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
-project(Jaquitas VERSION 0.2.0 LANGUAGES C CXX)
+project(Jaquitas VERSION 0.3.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -11,7 +11,7 @@ option(JAQUITAS_BUILD_APP "Build the app (needs JUCE)" ON)
 set(JUCE_PATH "" CACHE PATH "Existing JUCE checkout. Downloaded when empty.")
 
 # The sound engine depends on neither JUCE nor the interface, so its tests build in seconds.
-add_library(engine STATIC src/engine/Drums.cpp src/engine/Engine.cpp src/engine/Project.cpp)
+add_library(engine STATIC src/engine/Beats.cpp src/engine/Drums.cpp src/engine/Engine.cpp src/engine/Project.cpp)
 target_include_directories(engine PUBLIC src)
 if(MSVC)
     target_compile_options(engine PRIVATE /W4)
@@ -22,7 +22,7 @@ endif()
 enable_testing()
 add_executable(engine_tests tests/engine_tests.cpp)
 target_link_libraries(engine_tests PRIVATE engine)
-foreach(name kits timing blocks loops bass waves envelope stages pitch extremes tone samples lead chops echo song shapes levels)
+foreach(name kits timing blocks loops bass waves envelope stages pitch extremes tone samples lead chops echo song shapes levels tempos beats stretch clips)
     add_test(NAME engine_${name} COMMAND engine_tests ${name})
 endforeach()
 
@@ -44,6 +44,7 @@ if(JAQUITAS_BUILD_APP)
         assets/fonts/DSEG7Classic-Bold.ttf
         assets/fonts/Michroma-Regular.ttf)
     add_library(studio_app STATIC
+        src/app/ClipEditor.cpp
         src/app/Controls.cpp
         src/app/Deck.cpp
         src/app/Export.cpp

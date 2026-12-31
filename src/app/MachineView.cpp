@@ -44,6 +44,9 @@ MachineView::MachineView (Studio& s, house::Part p)
         original.onClick = [this] { studio.removeSamplerSound(); };
         addAndMakeVisible (load);
         addChildComponent (original);
+        trim.setTooltip ("Pick other beats from the same song");
+        trim.onClick = [this] { onTrim(); };
+        addChildComponent (trim);
         display = std::make_unique<Wave> (studio);
         addAndMakeVisible (*display);
     }
@@ -212,7 +215,14 @@ void MachineView::showSamples()
         const auto name = own != nullptr ? juce::String (juce::CharPointer_UTF8 (own->name.c_str())) : juce::String();
         original.setVisible (own != nullptr);
         load.setButtonText (own != nullptr ? name : juce::String ("Load a sound"));
-        load.setTooltip ("Use a sound of your own. You can also drop a file here");
+        load.setTooltip ("Cut a loop out of a song, or use a sound of your own. You can also drop a file here");
+        if (const auto isShown = own != nullptr && canTrim && canTrim(); isShown != trim.isVisible())
+        {
+            trim.setVisible (isShown);
+            resized();
+        }
+        // A loop plays along by itself, and its steps say when.
+        modes->buttons[0]->setButtonText (own != nullptr && own->isLoop() ? "Loop" : "Notes");
     }
 }
 
@@ -347,7 +357,19 @@ void MachineView::Wave::refresh()
 void MachineView::Wave::paint (juce::Graphics& g)
 {
     const auto r = getLocalBounds().toFloat().reduced (5.0f, 4.0f);
-    const auto from = 0.95f * sound.start, to = sound.chops ? 1.0f : from + (1.0f - from) * sound.length;
+    // A loop has a little more than its beats, and starts on one of the steps.
+    const auto beats = sample != nullptr ? sample->numBeats() : 0;
+    const auto size = sample != nullptr ? static_cast<double> (sample->left.size()) : 1.0;
+    const auto placeOf = [&] (float share)
+    {
+        const auto at = static_cast<double> (share) * beats;
+        const auto beat = static_cast<std::size_t> (juce::jlimit (0, beats - 1, static_cast<int> (at)));
+        return static_cast<float> ((sample->beats[beat] + (at - static_cast<double> (beat)) * (sample->beats[beat + 1] - sample->beats[beat])) / size);
+    };
+    const auto steps = static_cast<float> (beats * house::stepsInBeat);
+    const auto start = beats > 0 ? std::floor (sound.start * (steps - 1.0f) + 0.5f) / steps : 0.95f * sound.start;
+    const auto from = beats > 0 ? placeOf (sound.chops ? start : 0.0f) : start;
+    const auto to = beats > 0 ? placeOf (1.0f) : sound.chops ? 1.0f : from + (1.0f - from) * sound.length;
     const auto w = r.getWidth() / static_cast<float> (juce::jmax<std::size_t> (1, peaks.size()));
     const auto light = juce::Colour (0xffff6f9b);
     for (std::size_t i = 0; i < peaks.size(); ++i)
@@ -356,13 +378,24 @@ void MachineView::Wave::paint (juce::Graphics& g)
         g.setColour (x >= from && x <= to ? light : light.withAlpha (0.22f));
         g.fillRect (juce::Rectangle<float> (0.7f * w, juce::jmax (1.0f, peaks[i] * r.getHeight())).withCentre ({ r.getX() + x * r.getWidth(), r.getCentreY() }));
     }
+    const auto line = [&] (float x, float alpha, float width)
+    {
+        g.setColour (juce::Colours::white.withAlpha (alpha));
+        g.fillRect (r.getX() + x * r.getWidth(), r.getY(), width, r.getHeight());
+    };
     if (sound.chops)
         for (int i = 0; i < house::numNotes; ++i)
         {
-            const auto x = r.getX() + r.getWidth() * (from + (1.0f - from) * static_cast<float> (i) / house::numNotes);
-            g.setColour (juce::Colours::white.withAlpha (0.6f));
-            g.fillRect (x, r.getY(), 1.0f, r.getHeight());
+            const auto share = start + (1.0f - start) * static_cast<float> (i) / house::numNotes;
+            line (beats > 0 ? placeOf (share) : share, 0.6f, 1.0f);
         }
+    else if (beats > 0)
+    {
+        for (int beat = 0; beat <= beats; ++beat)
+            line (placeOf (static_cast<float> (beat) / static_cast<float> (beats)), beat % house::beatsInBar == 0 ? 0.6f : 0.22f, 1.0f);
+        if (start > 0.0f)
+            line (placeOf (start), 1.0f, 2.0f);
+    }
     drawReflection (g, getLocalBounds().toFloat(), 3.0f);
 }
 
@@ -397,6 +430,8 @@ void MachineView::resized()
         auto area = header.removeFromLeft (216).withTrimmedBottom (4);
         display->setBounds (area.removeFromTop (44).reduced (4, 2));
         original.setBounds (area.removeFromRight (74).withTrimmedTop (4));
+        if (trim.isVisible())
+            trim.setBounds (area.removeFromRight (50).withTrimmedTop (4));
         load.setBounds (area.withTrimmedTop (4));
         header.removeFromLeft (12);
     }

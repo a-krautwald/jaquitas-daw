@@ -1,3 +1,4 @@
+#include "app/Export.h"
 #include "app/MainComponent.h"
 
 #include <iostream>
@@ -54,6 +55,30 @@ int main (int argc, char* argv[])
                 draw (juce::String ("sound-") + parts::all[static_cast<std::size_t> (p)].name);
             }
         }
+        // A loop is cut out of one of the sample projects
+        auto other = house::makeTemplate (4);
+        other.settings.bpm = 127.0f;
+        const auto song = work.getChildFile ("Disco record.wav");
+        ok = exporting::toWav (other, exporting::wholeTrack, song).wasOk() && ok;
+        window.loadSample ({}, song);
+        draw ("cutter-loading");
+        for (int i = 0; i < 6000 && ! window.cutter->isReady(); ++i)
+        {
+            juce::Thread::sleep (10);
+            window.refresh();
+        }
+        window.cutter->jumpTo (90.0 * 44100.0);
+        window.cutter->listen (true);
+        run (100);
+        draw ("cutter");
+        window.cutter->setLoops (false);
+        draw ("cutter-one-sound");
+        window.cutter->setLoops (true);
+        studio.newProject();
+        window.cutter->use();
+        window.closeCutter();
+        draw ("machine-sampler-loop");
+
         window.openMachine (house::drumPart);
         for (const auto kit : { house::kit707, house::kit808 })
         {

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ClipEditor.h"
 #include "Deck.h"
 #include "MachineView.h"
 #include "Mixer.h"
@@ -49,7 +50,10 @@ public:
     void openMachine (std::optional<house::Part>);
     void togglePlay();
     void exportWav (int barsOrWholeTrack);
+    /** A sound for a drum is used as it is. One for the sampler opens the clip editor. */
     void loadSample (std::optional<house::Drum>, const juce::File&);
+    void openCutter (const juce::File&, std::optional<ClipEditor::Choice> = {});
+    void closeCutter();
 
     std::function<void()> onSoundSettings;
     /** Starts the new version once this one has closed. */
@@ -61,6 +65,7 @@ public:
     Mixer mixer;
     SongView song;
     std::unique_ptr<MachineView> machine;
+    std::unique_ptr<ClipEditor> cutter;
     ProjectDisplay projects;
     TempoDisplay tempo;
     /** The mixer, then the machines. */
@@ -81,6 +86,16 @@ private:
     void toggleRecord();
     void paintBackdrop (juce::Graphics&) const;
     juce::Rectangle<int> surface() const;
+
+    /** What the sampler has now, and where it was cut from, for as long as the app is open. */
+    struct LastCut
+    {
+        std::weak_ptr<const house::Sample> clip;
+        juce::File file;
+        ClipEditor::Choice choice;
+    };
+    std::optional<LastCut> lastCut;
+    bool canTrim() const { return lastCut && ! lastCut->clip.expired() && lastCut->clip.lock() == studio.project().samplerSound; }
 
     look::Theme theme;
     juce::TooltipWindow tooltips { this, 900 };

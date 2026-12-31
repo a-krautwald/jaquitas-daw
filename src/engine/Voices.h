@@ -12,6 +12,14 @@ struct Playback
     float from = 0.0f, to = 1.0f; // as parts of the whole
 };
 
+/** A smooth curve through the four samples around the position. */
+inline float readBetween (const std::vector<float>& sound, std::size_t index, float t)
+{
+    const auto at = [&sound] (std::size_t i) { return i < sound.size() ? sound[i] : 0.0f; };
+    const auto a = index > 0 ? sound[index - 1] : 0.0f, b = at (index), c = at (index + 1), d = at (index + 2);
+    return b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
+}
+
 /** Plays a sample once, at any pitch. */
 class SampleVoice
 {
@@ -60,8 +68,8 @@ public:
         }
         const auto fraction = static_cast<float> (position - static_cast<double> (index));
         const auto volume = gain * level * fade * opening;
-        const auto left = volume * read (sample->left, index, fraction);
-        const auto right = sample->right.empty() ? left : volume * read (sample->right, index, fraction);
+        const auto left = volume * readBetween (sample->left, index, fraction);
+        const auto right = sample->right.empty() ? left : volume * readBetween (sample->right, index, fraction);
         position += step;
         level *= decay;
         fade -= fadeStep;
@@ -72,14 +80,6 @@ public:
     }
 
 private:
-    /** A smooth curve through the four samples around the position. */
-    static float read (const std::vector<float>& sound, std::size_t index, float t)
-    {
-        const auto at = [&sound] (std::size_t i) { return i < sound.size() ? sound[i] : 0.0f; };
-        const auto a = index > 0 ? sound[index - 1] : 0.0f, b = at (index), c = at (index + 1), d = at (index + 2);
-        return b + 0.5f * t * (c - a + t * (2.0f * a - 5.0f * b + 4.0f * c - d + t * (3.0f * (b - c) + d - a)));
-    }
-
     SamplePtr sample; // the engine keeps another reference, so letting go of this one never frees memory
     double position = 0.0, step = 1.0, end = 0.0, rate = 48000.0;
     float gain = 0.0f, opening = 1.0f, openingStep = 1.0f, level = 0.0f, decay = 1.0f, fade = 0.0f, fadeStep = 0.0f;

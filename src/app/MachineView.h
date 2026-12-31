@@ -19,9 +19,13 @@ public:
     std::function<void (std::optional<house::Drum>)> onLoadSample;
     std::function<void (std::optional<house::Drum>, const juce::File&)> onDrop;
 
+    /** Whether what's in the sampler can be cut again, and how. */
+    std::function<bool()> canTrim;
+    std::function<void()> onTrim;
+
     StepGrid grid;
     Switch loops;
-    juce::TextButton surprise { "Surprise me" }, clear { "Clear" }, load { "Load a sound" }, original { "Built-in" };
+    juce::TextButton surprise { "Surprise me" }, clear { "Clear" }, load { "Load a sound" }, original { "Built-in" }, trim { "Trim" };
     juce::OwnedArray<juce::TextButton> names, loads;
     std::unique_ptr<Switch> kinds, modes, pages;
     std::unique_ptr<SoundPanel> panel; // the second page of a synth
