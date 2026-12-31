@@ -132,7 +132,7 @@ void testProjectFiles()
         out.flush();
         return projectfile::load (loaded, odd);
     };
-    check (withJson ("{\"format\": 3}").getErrorMessage().contains ("newer version"), "a project from a newer version says so");
+    check (withJson ("{\"format\": 4}").getErrorMessage().contains ("newer version"), "a project from a newer version says so");
     check (withJson (R"({"format": 1, "bpm": 1e30, "swing": -4, "kit": "606", "parts": {"bass": {"loop": 99, "loops": [{"notes": "99zz"}], "song": "9123"}}})").wasOk()
                && juce::exactlyEqual (loaded.settings.bpm, house::Settings::fastest) && juce::exactlyEqual (loaded.settings.swing, 0.0f) && loaded.settings.loop[1] == 3
                && loaded.settings.noteLoops[1][0][0].note == -1 && loaded.settings.song[1][0] == -1 && loaded.settings.song[1][1] == 1,
@@ -369,6 +369,123 @@ void testWindow()
     check (studio.project().samplerSound == nullptr, "a sound that isn't there is no problem");
 }
 
+/** From a song on the disk to a loop that plays in time, and back to pick another. */
+void testCutting()
+{
+    const Scratch scratch;
+    auto project = house::makeTemplate (0);
+    project.settings.bpm = 128.0f;
+    const auto file = scratch.folder.getChildFile ("song.wav");
+    check (exporting::toWav (project, 16, file).wasOk(), "there's a song at 128 BPM");
+
+    Studio studio (scratch.folders());
+    MainComponent window (studio);
+    const auto open = [&window]
+    {
+        for (int i = 0; i < 1000 && window.cutter != nullptr && ! window.cutter->isReady(); ++i)
+        {
+            juce::Thread::sleep (10);
+            window.refresh();
+        }
+        return window.cutter != nullptr && window.cutter->isReady();
+    };
+    window.loadSample ({}, file);
+    check (window.cutter != nullptr && window.machine->part == house::samplerPart && ! window.machine->isVisible(), "a sound for the sampler opens the clip editor");
+    const auto start = juce::Time::getMillisecondCounterHiRes();
+    const auto isOpen = open();
+    check (isOpen, "and the song is there after " + juce::String (juce::Time::getMillisecondCounterHiRes() - start, 0) + " ms");
+    auto& cutter = *window.cutter;
+    const auto& picked = cutter.choice();
+    check (picked.isLoop && std::abs (picked.beats.bpm (44100.0) - 128.0) < 0.05 && picked.count == 8, "with its beats, and two bars picked: " + juce::String (picked.beats.bpm (44100.0), 2) + " BPM");
+
+    // By hand: a click, a drag over five beats, and the handle at the end
+    const auto mouse = [] (juce::Component& c, float x, int phase)
+    {
+        const juce::Point<float> at { x, 100.0f };
+        const juce::MouseEvent e (juce::Desktop::getInstance().getMainMouseSource(), at, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f, &c, &c, {}, at, {}, 1, phase > 0);
+        phase == 0 ? c.mouseDown (e) : phase == 1 ? c.mouseDrag (e) : c.mouseUp (e);
+    };
+    const auto inBeat = [&] (std::size_t beat) { return cutter.close.xOf (0.5 * (picked.beats.at[beat] + picked.beats.at[beat + 1])); };
+    cutter.pick (4, 8);
+    mouse (cutter.close, inBeat (6), 0);
+    mouse (cutter.close, inBeat (6), 2);
+    check (picked.first == 6 && picked.count == 8, "a click puts the loop there");
+    mouse (cutter.close, inBeat (8), 0);
+    mouse (cutter.close, inBeat (12), 1);
+    mouse (cutter.close, inBeat (12), 2);
+    check (picked.first == 8 && picked.count == 5, "dragging picks those beats");
+    mouse (cutter.close, cutter.close.xOf (picked.beats.at[13]), 0);
+    mouse (cutter.close, cutter.close.xOf (picked.beats.at[16]) + 3.0f, 1);
+    mouse (cutter.close, cutter.close.xOf (picked.beats.at[16]) + 3.0f, 2);
+    check (picked.first == 8 && picked.count == 8 && cutter.bars.buttons[1]->getToggleState(), "and the handle jumps from line to line");
+    mouse (cutter.close, inBeat (0), 0);
+    mouse (cutter.close, inBeat (25), 1);
+    mouse (cutter.close, inBeat (25), 2);
+    check (picked.first == 0 && picked.count == 16, "never more than four bars");
+    cutter.bars.onChoose (0);
+    check (picked.count == 4, "the length can be chosen as well");
+    cutter.later.onClick();
+    check (picked.first == 1, "and moved by a beat");
+    mouse (cutter.whole, cutter.whole.xOf (picked.beats.at[33]), 0);
+    mouse (cutter.whole, cutter.whole.xOf (picked.beats.at[33]), 2);
+    check (picked.first == 33, "a click on the whole song goes there");
+
+    const auto was = picked.beats.at[picked.first];
+    cutter.halve.onClick();
+    check (std::abs (picked.beats.bpm (44100.0) - 64.0) < 0.1 && std::abs (picked.beats.at[picked.first] - was) < 1.0, "half as many beats");
+    cutter.divide.onClick();
+    check (std::abs (picked.beats.bpm (44100.0) - 128.0) < 0.1 && std::abs (picked.beats.at[picked.first] - was) < 1.0, "and all of them again");
+    cutter.nudgeOn.onClick();
+    cutter.nudgeBack.onClick();
+    check (std::abs (picked.beats.at[picked.first] - was) < 1.0, "a little on, and back");
+    cutter.setLoops (false);
+    check (! picked.isLoop && ! cutter.bars.isVisible() && cutter.cut() != nullptr && ! cutter.cut()->isLoop(), "or without beats");
+    cutter.setLoops (true);
+    check (picked.isLoop && std::abs (picked.beats.at[picked.first] - was) < 1.0, "it stays in the same place");
+
+    cutter.bars.onChoose (1);
+    cutter.listen (true);
+    run (studio.engine, 0.5);
+    window.refresh();
+    check (studio.engine.previewPlace() > 0.5f, "it can be heard");
+    cutter.use();
+    check (! studio.engine.isPlaying(), "nothing starts by itself");
+    run (studio.engine, 0.1);
+    check (studio.engine.previewPlace() < 0.0f, "but listening is over");
+    const auto clip = studio.project().samplerSound;
+    check (clip != nullptr && clip->numBeats() == 8 && studio.settings().noteLoops[house::samplerPart][0][0].note == 0, "the loop is in the sampler, with a step to play it");
+    window.closeCutter(); // as the message loop would
+    window.refresh();
+    check (window.machine->isVisible() && window.machine->trim.isVisible(), "and can be cut again");
+
+    // Saved and opened
+    const auto saved = scratch.folder.getChildFile ("loop.jaquitas");
+    house::Project loaded;
+    check (projectfile::save (studio.project(), saved).wasOk() && projectfile::load (loaded, saved).wasOk(), "it's saved with the project");
+    check (loaded.samplerSound != nullptr && loaded.samplerSound->beats == clip->beats && loaded.samplerSound->onsets.size() == clip->onsets.size() && loaded.samplerSound->left == clip->left, "to the sample");
+
+    window.machine->trim.onClick();
+    check (open() && window.cutter->choice().first == 33 && window.cutter->choice().count == 8, "trimming goes on from what was picked");
+    window.keyPressed (juce::KeyPress (juce::KeyPress::escapeKey));
+    check (window.cutter == nullptr && window.machine->isVisible() && studio.project().samplerSound == clip, "and Esc changes nothing");
+    studio.undo();
+    window.refresh();
+    check (studio.project().samplerSound == nullptr && ! window.machine->trim.isVisible(), "one undo takes the loop out");
+
+    studio.change ([] (house::Settings& s) { s.noteLoops[house::samplerPart][0][5].note = 3; });
+    studio.setSamplerSound (clip);
+    check (studio.settings().loop[house::samplerPart] == 1 && studio.settings().noteLoops[house::samplerPart][1][0].note == 0, "steps that were there already stay, and the loop gets the next free one");
+    studio.undo();
+
+    window.loadSample ({}, writeTone (scratch.folder.getChildFile ("short.wav"), 1, 44100.0, 0.4));
+    check (open() && ! window.cutter->choice().isLoop && std::abs (window.cutter->choice().to - 0.4 * 44100.0) < 1.0, "a short sound is taken as it is");
+    window.cutter->use();
+    check (studio.project().samplerSound != nullptr && ! studio.project().samplerSound->isLoop() && studio.project().samplerSound->left.size() == 17640, "all of it");
+    window.loadSample ({}, file);
+    window.openMachine (house::bassPart);
+    check (window.cutter == nullptr, "going elsewhere while it's loading stops it");
+}
+
 /** Counts how many times something is painted. */
 struct Counter final : public juce::ImageEffectFilter
 {
@@ -551,6 +668,7 @@ int main (int argc, char* argv[])
     testStudio();
     testRecording();
     testWindow();
+    testCutting();
     testUpdates();
     testSpeed();
     std::cout << (failures == 0 ? juce::String ("all passed") : juce::String (failures) + " failed") << std::endl;

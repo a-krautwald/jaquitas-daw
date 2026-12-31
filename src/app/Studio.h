@@ -46,9 +46,10 @@ public:
     static constexpr int barsInBlock = 4;
     void setBlock (house::Part, int block, int loop);
 
-    /** One of the user's own sounds: in place of a drum, or in the sampler. */
+    /** One of the user's own sounds, in place of a drum. */
     juce::Result loadSample (house::Drum, const juce::File&);
-    juce::Result loadSamplerSound (const juce::File&);
+    /** Something that was cut out of a song, for the sampler. The first loop gets a step to play it if there's room, so it's heard straight away. */
+    void setSamplerSound (house::SamplePtr);
     /** These go back to the built-in sound. */
     void removeSample (house::Drum);
     void removeSamplerSound();

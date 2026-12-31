@@ -123,6 +123,7 @@ MainComponent::MainComponent (Studio& s)
 
 MainComponent::~MainComponent()
 {
+    cutter.reset();
     machine.reset();
     setLookAndFeel (nullptr);
     juce::LookAndFeel::setDefaultLookAndFeel (nullptr);
@@ -143,8 +144,13 @@ void MainComponent::refresh()
     const auto time = juce::Time::getMillisecondCounter();
     deck.refresh();
     song.refresh();
+    if (cutter != nullptr)
+        cutter->refresh();
     if (machine != nullptr)
-        machine->refresh();
+    {
+        if (cutter == nullptr)
+            machine->refresh();
+    }
     else
         mixer.refresh (time / 170 % 2 == 0);
     undo.setEnabled (studio.canUndo());
@@ -202,6 +208,7 @@ void MainComponent::changeTempo (int by)
 //==============================================================================
 void MainComponent::openMachine (std::optional<house::Part> part)
 {
+    closeCutter();
     if (part && machine != nullptr && machine->part == *part)
         return;
     machine.reset();
@@ -212,6 +219,8 @@ void MainComponent::openMachine (std::optional<house::Part> part)
         machine = std::make_unique<MachineView> (studio, *part);
         machine->onLoadSample = [this] (std::optional<house::Drum> drum) { chooseSample (drum); };
         machine->onDrop = [this] (std::optional<house::Drum> drum, const juce::File& file) { loadSample (drum, file); };
+        machine->canTrim = [this] { return canTrim(); };
+        machine->onTrim = [this] { if (canTrim()) openCutter (lastCut->file, lastCut->choice); };
         addAndMakeVisible (*machine);
         machine->setBounds (surface());
     }
@@ -220,17 +229,49 @@ void MainComponent::openMachine (std::optional<house::Part> part)
 
 void MainComponent::loadSample (std::optional<house::Drum> drum, const juce::File& file)
 {
-    const auto result = drum ? studio.loadSample (*drum, file) : studio.loadSamplerSound (file);
+    if (! drum)
+        return openCutter (file);
+    const auto result = studio.loadSample (*drum, file);
     if (result.failed())
         return say (result.getErrorMessage(), true);
     say ("Loaded " + file.getFileName());
     if (! studio.engine.isPlaying())
+        studio.engine.tryDrum (*drum);
+}
+
+void MainComponent::openCutter (const juce::File& file, std::optional<ClipEditor::Choice> choice)
+{
+    openMachine (house::samplerPart);
+    cutter = std::make_unique<ClipEditor> (studio, file, std::move (choice));
+    cutter->onCancel = [safe = SafePointer<MainComponent> (this)] { juce::MessageManager::callAsync ([safe] { if (safe != nullptr) safe->closeCutter(); }); };
+    cutter->onProblem = [safe = SafePointer<MainComponent> (this), of = SafePointer<ClipEditor> (cutter.get())] (const juce::String& text)
     {
-        if (drum)
-            studio.engine.tryDrum (*drum);
-        else
+        if (safe == nullptr || of == nullptr || safe->cutter.get() != of.getComponent())
+            return;
+        safe->closeCutter();
+        safe->say (text, true);
+    };
+    cutter->onUse = [this] (house::SamplePtr clip)
+    {
+        studio.setSamplerSound (clip);
+        lastCut = LastCut { clip, cutter->file, cutter->choice() };
+        cutter->listen (false);
+        const auto& steps = studio.settings().noteLoops[house::samplerPart][static_cast<std::size_t> (studio.settings().loop[house::samplerPart])];
+        say (! clip->isLoop() ? "The sound is in the sampler" : steps[0].note >= 0 ? "The loop is in the sampler. Press Play" : "The loop is in the sampler. Light up step 1 to play all of it");
+        if (! clip->isLoop() && ! studio.engine.isPlaying())
             studio.engine.tryNote (house::samplerPart, 0);
-    }
+        cutter->onCancel(); // once its button is done with it
+    };
+    addAndMakeVisible (*cutter);
+    cutter->setBounds (surface());
+    machine->setVisible (false); // so that nothing is dropped on it, or painted behind
+}
+
+void MainComponent::closeCutter()
+{
+    cutter.reset();
+    if (machine != nullptr)
+        machine->setVisible (true);
 }
 
 void MainComponent::exportWav (int bars)
@@ -369,7 +410,7 @@ void MainComponent::chooseExport()
 
 void MainComponent::chooseSample (std::optional<house::Drum> drum)
 {
-    chooser = std::make_unique<juce::FileChooser> ("Pick a sound", juce::File(), "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg;*.m4a;*.wma");
+    chooser = std::make_unique<juce::FileChooser> (drum ? "Pick a sound" : "Pick a song or a sound", juce::File(), "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg;*.m4a;*.wma");
     chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles, [this, drum] (const juce::FileChooser& c)
     {
         if (c.getResult() != juce::File())
@@ -385,6 +426,10 @@ bool MainComponent::keyPressed (const juce::KeyPress& key)
         togglePlay();
     else if (key == juce::KeyPress::homeKey)
         studio.cue();
+    else if (key == juce::KeyPress::escapeKey && cutter != nullptr)
+        closeCutter();
+    else if (key == juce::KeyPress::returnKey && cutter != nullptr && cutter->isReady())
+        cutter->use();
     else if (key == juce::KeyPress::escapeKey && machine != nullptr)
         openMachine ({});
     else if (isCtrl ('z'))
@@ -443,4 +488,6 @@ void MainComponent::resized()
     mixer.setBounds (surface());
     if (machine != nullptr)
         machine->setBounds (surface());
+    if (cutter != nullptr)
+        cutter->setBounds (surface());
 }

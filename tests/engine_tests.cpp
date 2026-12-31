@@ -1,3 +1,4 @@
+#include "engine/Beats.h"
 #include "engine/Drums.h"
 #include "engine/Engine.h"
 
@@ -680,6 +681,301 @@ void testLevels()
             check (s.isFinite() && s.peak() > 0.4f && db > -20.0 && db < -9.0, "is at a sensible level");
         }
 }
+
+//==============================================================================
+/** What the soundcard would get, as a song to find the beats of. The first beat is at `silence`. */
+Sample songOf (const Project& project, int bars, double rate, int silence)
+{
+    Engine engine;
+    engine.prepare (rate);
+    engine.set (project);
+    engine.setMode (Engine::Mode::song);
+    engine.play();
+    Sound s;
+    play (engine, s, engine.latency());
+    s = {};
+    play (engine, s, static_cast<int> (bars * 240.0 / static_cast<double> (project.settings.bpm) * rate));
+    Sample song;
+    song.rate = rate;
+    song.left.assign (static_cast<std::size_t> (silence), 0.0f);
+    song.right = song.left;
+    song.left.insert (song.left.end(), s.left.begin(), s.left.end());
+    song.right.insert (song.right.end(), s.right.begin(), s.right.end());
+    return song;
+}
+
+void testTempos()
+{
+    for (int index = 0; index < static_cast<int> (templates.size()); ++index)
+    {
+        auto p = makeTemplate (index);
+        const auto bpm = 117.3f + 3.1f * static_cast<float> (index);
+        p.settings.bpm = bpm;
+        const auto rate = index % 2 == 0 ? 44100.0 : 48000.0;
+        const auto silence = 3000 + 5000 * index;
+        const auto song = songOf (p, 64, rate, silence);
+        const auto beats = findBeats (song);
+        const auto each = 60.0 * rate / static_cast<double> (bpm);
+        auto worst = 0.0;
+        for (const auto b : beats.at)
+            worst = std::max (worst, std::abs ((b - silence) / each - std::round ((b - silence) / each)) * each / rate);
+        const auto firstBar = beats.at.size() > 4 ? static_cast<int> (std::lround ((beats.at[static_cast<std::size_t> (beats.firstOfBar)] - silence) / each)) : 1;
+        check (std::abs (beats.bpm (rate) - static_cast<double> (bpm)) < 0.03 && worst < 0.012 && beats.isSteady,
+               std::string (templates[static_cast<std::size_t> (index)].name) + ": " + std::to_string (beats.bpm (rate)) + " for " + std::to_string (bpm) + " BPM, at most " + std::to_string (1000.0 * worst) + " ms off");
+        check (firstBar % 4 == 0, "and the bars begin where they should");
+    }
+}
+
+void testBeats()
+{
+    // A drummer who speeds up from 112 to 122
+    Sample live;
+    live.rate = 44100.0;
+    live.left.assign (static_cast<std::size_t> (90.0 * live.rate), 0.0f);
+    std::vector<double> played;
+    const auto drum = makeDrum (kit909, kick), clapping = makeDrum (kit909, clap);
+    for (auto at = 0.4 * live.rate; at < 88.0 * live.rate; at += 60.0 * live.rate / (112.0 + 10.0 * at / static_cast<double> (live.left.size())))
+    {
+        const auto& sound = played.size() % 2 == 0 ? drum->left : clapping->left;
+        for (std::size_t i = 0; i < sound.size() && static_cast<std::size_t> (at) + i < live.left.size(); ++i)
+            live.left[static_cast<std::size_t> (at) + i] += 0.6f * sound[i];
+        played.push_back (at);
+    }
+    const auto beats = findBeats (live);
+    auto close = 0;
+    for (const auto at : played)
+        close += std::any_of (beats.at.begin(), beats.at.end(), [&] (double b) { return std::abs (b - at) < 0.02 * live.rate; }) ? 1 : 0;
+    check (! beats.isSteady && close > static_cast<int> (0.95 * static_cast<double> (played.size())) && beats.at.size() < played.size() + 6,
+           "it follows a drummer who speeds up: " + std::to_string (close) + " of " + std::to_string (played.size()) + " beats");
+
+    // A loop from a sample pack, to the sample
+    auto ready = songOf (makeTemplate (0), 60, 44100.0, 0);
+    const auto bar = 240.0 / 124.0 * ready.rate;
+    const auto from = static_cast<std::ptrdiff_t> (40 * bar), to = static_cast<std::ptrdiff_t> (42 * bar);
+    ready.left = { ready.left.begin() + from, ready.left.begin() + to };
+    ready.right = { ready.right.begin() + from, ready.right.begin() + to };
+    const auto whole = findBeats (ready);
+    check (whole.at.size() == 9 && whole.at.front() < 1.0 && std::abs (whole.at.back() - static_cast<double> (ready.left.size())) < 1.0, "a file that's a loop already is taken from end to end: " + std::to_string (whole.at.size()) + " beats from " + std::to_string (whole.at.empty() ? -1.0 : whole.at.front()) + " at " + std::to_string (whole.bpm (ready.rate)) + " BPM");
+
+    Sample nothing;
+    check (findBeats (nothing).at.empty(), "an empty sound has no beats");
+    nothing.left.assign (200000, 0.0f);
+    check (findBeats (nothing).at.empty(), "nor has silence");
+    check (findBeats (live, [] (float p) { return p < 0.3f; }).at.empty(), "it stops when it's told to");
+
+    Beats b;
+    for (int i = 0; i < 17; ++i)
+        b.at.push_back (100.0 * i);
+    b.halve (5);
+    check (b.at.size() == 8 && std::abs (b.at[2] - 500.0) < 0.1 && b.firstOfBar == 2, "half as many beats, with the chosen one among them");
+    b.divide();
+    check (b.at.size() == 15 && std::abs (b.at[4] - 500.0) < 0.1 && b.firstOfBar == 0, "and twice as many");
+}
+
+/** Bars at 120 BPM and 44.1 kHz, with a click on every beat, louder on the first of each bar, over a quiet tone. */
+Sample clickSong (int bars, bool hasTone)
+{
+    Sample s;
+    s.rate = 44100.0;
+    s.left.assign (static_cast<std::size_t> (bars) * 88200 + 10000, 0.0f);
+    for (std::size_t i = 0; hasTone && i < s.left.size(); ++i)
+        s.left[i] = 0.1f * static_cast<float> (std::sin (2.0 * pi * 220.0 * static_cast<double> (i) / s.rate));
+    for (int beat = 0; beat < 4 * bars; ++beat)
+        for (std::size_t i = 0; i < 60; ++i)
+            s.left[4000 + static_cast<std::size_t> (beat) * 22050 + i] += (beat % 4 == 0 ? 0.8f : 0.4f) * (i % 6 < 3 ? 1.0f : -1.0f);
+    return s;
+}
+
+std::vector<double> clickBeats (int bars)
+{
+    std::vector<double> beats;
+    for (int beat = 0; beat <= 4 * bars; ++beat)
+        beats.push_back (4000.0 + 22050.0 * beat);
+    return beats;
+}
+
+/** When something louder than the tone begins. */
+std::vector<int> hitsIn (const std::vector<float>& x, float loud)
+{
+    std::vector<int> found;
+    for (std::size_t i = 0; i < x.size(); ++i)
+        if (std::abs (x[i]) > loud)
+        {
+            if (found.empty() || static_cast<int> (i) > found.back() + 1500)
+                found.push_back (static_cast<int> (i));
+        }
+    return found;
+}
+
+void testStretch()
+{
+    const auto loop = cutLoop (clickSong (4, true), clickBeats (4), 4, 8);
+    check (loop != nullptr && loop->numBeats() == 8 && loop->onsets.size() == 8, "two bars are cut out, with a hit on each beat");
+    for (const auto bpm : { 90.0, 118.0, 120.0, 123.0, 150.0 })
+        for (const auto semitones : { 0.0f, 7.0f })
+        {
+            LoopVoice voice;
+            voice.start (loop, { 1.0f, semitones }, 48000.0);
+            std::vector<float> out;
+            for (int i = 0; i < 48000 * 119 / 10; ++i)
+                out.push_back (voice.next (bpm / 60.0 / 48000.0).left);
+            const auto each = 60.0 * 48000.0 / bpm;
+            const auto hits = hitsIn (out, 0.25f);
+            auto worst = 0.0;
+            for (std::size_t i = 0; i < hits.size(); ++i)
+                worst = std::max (worst, std::abs (hits[i] - each * static_cast<double> (i)));
+            const auto wanted = static_cast<std::size_t> (std::ceil (static_cast<double> (out.size()) / each));
+            const auto hz = strongest (out, 48000.0, static_cast<std::size_t> (each * 0.1), static_cast<std::size_t> (each * 0.85), 150.0, 450.0), right = 220.0 * std::exp2 (static_cast<double> (semitones) / 12.0);
+            check (hits.size() == wanted && worst < 100.0 && std::abs (hz / right - 1.0) < 0.02,
+                   std::to_string (static_cast<int> (bpm)) + " BPM, " + std::to_string (static_cast<int> (semitones)) + " semitones up: " + std::to_string (hits.size()) + " hits of " + std::to_string (wanted) + ", at most "
+                       + std::to_string (worst / 48.0) + " ms off, and the tone at " + std::to_string (hz) + " Hz");
+            // The tone has no gaps or bumps in it
+            auto low = 1.0f, high = 0.0f;
+            for (std::size_t i = 0; i + 480 < out.size(); i += 480)
+            {
+                const auto beat = static_cast<double> (i) / each;
+                if (beat - std::floor (beat) > 0.05 && beat - std::floor (beat) < 0.9)
+                {
+                    const auto top = *std::max_element (out.begin() + static_cast<std::ptrdiff_t> (i), out.begin() + static_cast<std::ptrdiff_t> (i) + 480);
+                    low = std::min (low, top);
+                    high = std::max (high, top);
+                }
+            }
+            check (low > 0.08f && high < 0.115f, "with an even tone: " + std::to_string (low) + " to " + std::to_string (high));
+        }
+
+    // A song that's stretched has no more hits than it had
+    auto p = makeTemplate (0);
+    const auto song = songOf (p, 60, 44100.0, 0);
+    std::vector<double> beats;
+    for (int i = 0; i <= 230; ++i)
+        beats.push_back (std::round (60.0 / 124.0 * 44100.0 * i));
+    const auto four = cutLoop (song, beats, 160, 16);
+    LoopVoice same;
+    same.start (four, {}, 44100.0);
+    auto difference = 0.0f;
+    for (std::size_t i = 0; i < static_cast<std::size_t> (15.9 * 60.0 / 124.0 * 44100.0); ++i)
+    {
+        const auto x = same.next (124.0 / 60.0 / 44100.0).left;
+        if (i > 500)
+            difference = std::max (difference, std::abs (x - song.left[static_cast<std::size_t> (beats[160]) + i]));
+    }
+    check (difference < 0.02f, "at its own tempo a loop comes out as it was: " + std::to_string (difference) + " off");
+
+    auto broken = clickSong (1, false);
+    check (! makeLoop (broken, { 0.0, 1.0 }) && ! makeLoop (broken, { 0.0, 1.0e9 }) && ! makeLoop (broken, { 20000.0, 0.0 }) && ! makeLoop (broken, { 0.0, std::nan ("") }) && ! broken.isLoop(), "beats that make no sense are refused");
+}
+
+void testClips()
+{
+    Project p;
+    p.samplerSound = cutLoop (clickSong (6, false), clickBeats (6), 4, 16); // four bars
+    p.settings.on = { false, false, false, true };
+    p.settings.pump = 0.0f;
+    p.settings.swing = 0.5f;
+    p.settings.bpm = 125.0f; // 23040 samples a beat, and 92160 a bar
+    p.settings.noteLoops[samplerPart][0][0].note = 0;
+    constexpr int bar = 92160;
+    const auto run = [] (Engine& engine, int samples) { Sound s; play (engine, s, samples); return s; };
+    const auto areAt = [] (const std::vector<int>& hits, std::vector<int> beats, int offset)
+    {
+        auto same = hits.size() == beats.size();
+        for (std::size_t i = 0; same && i < hits.size(); ++i)
+            same = std::abs (hits[i] - offset - 23040 * beats[i]) < 150;
+        return same;
+    };
+    {
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.play();
+        const auto s = run (engine, 6 * bar);
+        std::vector<int> all;
+        for (int i = 0; i < 24; ++i)
+            all.push_back (i);
+        check (areAt (hitsIn (s.left, 0.05f), all, engine.latency()), "one lit step plays all four bars, in time with the project");
+        engine.stop();
+        run (engine, 4800);
+        check (run (engine, bar).peak() < 1.0e-3f, "and stops with it");
+
+        p.settings.noteLoops[samplerPart][0] = {};
+        p.settings.noteLoops[samplerPart][0][8].note = 0;
+        engine.set (p);
+        engine.play();
+        check (areAt (hitsIn (run (engine, 2 * bar).left, 0.05f), { 2, 3, 6, 7 }, engine.latency()), "a step in the middle plays from there to the end of the bar");
+        engine.finish();
+        run (engine, 4800);
+        check (run (engine, bar).peak() < 1.0e-3f, "it ends when the rest rings out");
+
+        // Slower, faster, and back, while it plays
+        p.settings.noteLoops[samplerPart][0] = {};
+        p.settings.noteLoops[samplerPart][0][0].note = 0;
+        engine.set (p);
+        engine.play();
+        for (const auto bpm : { 100.0f, 140.0f, 90.0f, 125.0f })
+        {
+            run (engine, 30011);
+            p.settings.bpm = bpm;
+            engine.set (p);
+        }
+        while (engine.currentStep() != 15)
+            run (engine, 64);
+        while (engine.currentStep() != 0)
+            run (engine, 16);
+        const auto hits = hitsIn (run (engine, bar - 2000).left, 0.05f);
+        check (hits.size() == 4 && std::abs (hits[1] - hits[0] - 23040) < 100 && std::abs (hits[0] - engine.latency()) < 150, "it keeps to a tempo that changes");
+        engine.stop();
+        run (engine, 4800);
+    }
+    {
+        p.settings.sampler.chops = true;
+        p.settings.noteLoops[samplerPart][0] = {};
+        p.settings.noteLoops[samplerPart][0][0].note = 7;
+        p.settings.noteLoops[samplerPart][0][8].note = 2;
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.play();
+        check (areAt (hitsIn (run (engine, bar).left, 0.05f), { 0, 1, 2, 3 }, engine.latency()), "chops of a loop are in time as well");
+        p.settings.sampler.chops = false;
+    }
+    {
+        // The third bar of the track is the third of the loop, also when it starts there. Only bars begin with a loud click.
+        p.settings.song[samplerPart][0] = p.settings.song[samplerPart][1] = p.settings.song[samplerPart][2] = 0;
+        p.settings.noteLoops[samplerPart][0] = {};
+        p.settings.noteLoops[samplerPart][0][0].note = 0;
+        auto tones = std::make_shared<Sample> (*p.samplerSound);
+        for (std::size_t i = 0; i < tones->left.size(); ++i)
+            tones->left[i] = 0.3f * static_cast<float> (std::sin (2.0 * pi * 200.0 * (1.0 + std::floor (std::max (0.0, static_cast<double> (i) - tones->beats[0]) / 88200.0)) * static_cast<double> (i) / 44100.0));
+        const auto beats = tones->beats;
+        makeLoop (*tones, beats);
+        p.samplerSound = tones;
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.setMode (Engine::Mode::song);
+        engine.seek (2);
+        run (engine, 256);
+        engine.play();
+        const auto s = run (engine, 2 * bar);
+        const auto hz = strongest (s.left, 48000.0, 20000, 20000, 150.0, 900.0);
+        check (std::abs (hz - 600.0) < 10.0, "a track that starts in the third bar has the third bar of the loop: " + std::to_string (hz) + " Hz");
+        check (s.peak (bar + 10000) < 1.0e-3f, "and it's quiet after the end");
+    }
+    {
+        Engine engine;
+        engine.prepare (48000.0);
+        engine.set (p);
+        engine.preview (cutLoop (clickSong (2, false), clickBeats (2), 0, 4));
+        check (hitsIn (run (engine, 2 * bar).left, 0.05f).size() == 8, "a loop can be heard before it's used, round and round");
+        engine.play();
+        run (engine, bar + 40000);
+        engine.preview (cutSound (clickSong (2, false), 4000.0, 9000.0));
+        check (hitsIn (run (engine, bar).left, 0.05f).size() == 1, "and a sound, once");
+        engine.preview (nullptr);
+        check (run (engine, 2 * bar).peak (bar) > 0.05f, "and then the sampler is back");
+    }
+}
 } // namespace
 
 int main (int argc, char* argv[])
@@ -688,7 +984,8 @@ int main (int argc, char* argv[])
     const std::pair<const char*, void (*)()> tests[] = {
         { "kits", testKits }, { "timing", testTiming }, { "blocks", testBlockSizes }, { "loops", testLoopsWaitForTheBar }, { "bass", testBass }, { "waves", testWaves }, { "envelope", testEnvelope }, { "stages", testStages }, { "pitch", testDrumPitch },
         { "extremes", testExtremes }, { "tone", testTone }, { "samples", testSamples }, { "lead", testLead }, { "chops", testSamplerChops },
-        { "echo", testEchoFollowsTheTempo }, { "song", testSong }, { "shapes", testShapes }, { "levels", testLevels }
+        { "echo", testEchoFollowsTheTempo }, { "song", testSong }, { "shapes", testShapes }, { "levels", testLevels },
+        { "tempos", testTempos }, { "beats", testBeats }, { "stretch", testStretch }, { "clips", testClips }
     };
     int found = 0;
     for (const auto& [name, test] : tests)

@@ -1,12 +1,16 @@
 #include "ProjectFile.h"
 
+#include "engine/Beats.h"
+
 namespace projectfile
 {
 using namespace house;
 
 namespace
 {
-constexpr int currentFormat = 2; // 2 added the sound page of the synths, and the pitch of the kit
+constexpr int currentFormat = 3; // 2 added the sound page of the synths, and the pitch of the kit. 3 added loops in the sampler
+constexpr int formatWithoutLoops = 2; // for projects that have none, so that the version before can still open them
+constexpr juce::int64 longestLoop = 60 * 192000; // samples, for four slow bars with room to spare
 constexpr juce::int64 largestText = 4 << 20, largestWav = 256 << 20;
 const std::array<const char*, numDrums> drumIds { "kick", "clap", "snare", "closedHat", "openHat", "percussion" };
 const std::array<const char*, numParts> partIds { "drums", "bass", "lead", "sampler" };
@@ -124,8 +128,16 @@ juce::var write (const Project& project)
     const auto sampler = object ({ { "chops", s.sampler.chops }, { "pitch", s.sampler.pitch }, { "start", s.sampler.start }, { "length", s.sampler.length } });
     if (project.samplerSound != nullptr)
         sampler.getDynamicObject()->setProperty ("sample", nameOf (*project.samplerSound));
+    const auto hasLoop = project.samplerSound != nullptr && project.samplerSound->isLoop();
+    if (hasLoop)
+    {
+        juce::Array<juce::var> beats;
+        for (const auto b : project.samplerSound->beats)
+            beats.add (b);
+        sampler.getDynamicObject()->setProperty ("beats", beats);
+    }
 
-    return object ({ { "format", currentFormat },
+    return object ({ { "format", hasLoop ? currentFormat : formatWithoutLoops },
                      { "app", JUCE_APPLICATION_VERSION_STRING },
                      { "bpm", s.bpm }, { "swing", s.swing }, { "pump", s.pump }, { "volume", s.volume },
                      { "parts", parts },
@@ -271,29 +283,33 @@ juce::MemoryBlock wavOf (const Sample& sample)
     return block;
 }
 
-juce::Result readSample (SamplePtr& result, std::unique_ptr<juce::AudioFormatReader> reader, const juce::String& name)
+juce::Result readSample (SamplePtr& result, std::unique_ptr<juce::AudioFormatReader> reader, const juce::String& name, juce::int64 longest = 0, const std::function<bool (float)>& working = {},
+                         std::vector<double> beats = {})
 {
     if (reader == nullptr || reader->lengthInSamples <= 0 || reader->numChannels == 0 || ! (reader->sampleRate >= 1000.0 && reader->sampleRate <= 768000.0))
         return juce::Result::fail ("Couldn't read " + name + ". Try a WAV or MP3 file.");
 
-    const auto length = static_cast<int> (juce::jmin (reader->lengthInSamples, static_cast<juce::int64> (longestSample * reader->sampleRate)));
-    juce::AudioBuffer<float> buffer (juce::jmin (2, static_cast<int> (reader->numChannels)), length);
-    if (! reader->read (&buffer, 0, length, 0, true, true))
-        return juce::Result::fail ("Couldn't read all of " + name + ".");
-
+    const auto length = static_cast<int> (juce::jmin (reader->lengthInSamples, longest > 0 ? longest : static_cast<juce::int64> (longestSample * reader->sampleRate)));
     auto sample = std::make_shared<Sample>();
     sample->name = name.toStdString();
     sample->rate = reader->sampleRate;
-    const auto copy = [&] (int channel)
+    sample->left.resize (static_cast<std::size_t> (length));
+    if (reader->numChannels > 1)
+        sample->right.resize (static_cast<std::size_t> (length));
+    constexpr int block = 1 << 19;
+    for (int done = 0; done < length; done += block)
     {
-        std::vector<float> data (buffer.getReadPointer (channel), buffer.getReadPointer (channel) + length);
-        for (auto& x : data)
+        if (working && ! working (static_cast<float> (done) / static_cast<float> (length)))
+            return juce::Result::fail ("Loading was stopped.");
+        float* const sides[] = { sample->left.data() + done, sample->right.empty() ? nullptr : sample->right.data() + done };
+        if (! reader->read (sides, sample->right.empty() ? 1 : 2, done, juce::jmin (block, length - done)))
+            return juce::Result::fail ("Couldn't read all of " + name + ".");
+    }
+    for (auto* side : { &sample->left, &sample->right })
+        for (auto& x : *side)
             x = std::isfinite (x) ? juce::jlimit (-4.0f, 4.0f, x) : 0.0f;
-        return data;
-    };
-    sample->left = copy (0);
-    if (buffer.getNumChannels() > 1)
-        sample->right = copy (1);
+    if (! beats.empty() && ! makeLoop (*sample, std::move (beats)))
+        return juce::Result::fail ("The beats of " + name + " are damaged.");
     result = sample;
     return juce::Result::ok();
 }
@@ -361,7 +377,7 @@ juce::Result load (Project& project, const juce::File& file)
 
     Project loaded;
     read (loaded.settings, json);
-    const auto readInto = [&zip] (SamplePtr& sample, const juce::var& name, const juce::String& wavFile)
+    const auto readInto = [&zip] (SamplePtr& sample, const juce::var& name, const juce::String& wavFile, juce::int64 longest = 0, std::vector<double> beats = {})
     {
         if (! name.isString())
             return true;
@@ -372,12 +388,16 @@ juce::Result load (Project& project, const juce::File& file)
         juce::MemoryBlock data;
         wav->readIntoMemoryBlock (data, static_cast<std::make_signed_t<std::size_t>> (largestWav));
         std::unique_ptr<juce::AudioFormatReader> reader { juce::WavAudioFormat().createReaderFor (new juce::MemoryInputStream (data, true), true) };
-        return readSample (sample, std::move (reader), name.toString()).wasOk();
+        return readSample (sample, std::move (reader), name.toString(), longest, {}, std::move (beats)).wasOk();
     };
     for (std::size_t d = 0; d < loaded.samples.size(); ++d)
         if (! readInto (loaded.samples[d], json["drums"][drumIds[d]]["sample"], wavName (d)))
             return damaged;
-    if (! readInto (loaded.samplerSound, json["sampler"]["sample"], samplerWav))
+    std::vector<double> beats;
+    if (const auto* list = json["sampler"]["beats"].getArray())
+        for (const auto& b : *list)
+            beats.push_back (b.isDouble() || b.isInt() || b.isInt64() ? static_cast<double> (b) : -1.0); // which makes no sense, so it's refused
+    if (! readInto (loaded.samplerSound, json["sampler"]["sample"], samplerWav, beats.empty() ? 0 : longestLoop, beats))
         return damaged;
     project = loaded;
     return juce::Result::ok();
@@ -388,5 +408,12 @@ juce::Result loadSample (SamplePtr& sample, const juce::File& file)
     juce::AudioFormatManager formats;
     formats.registerBasicFormats();
     return readSample (sample, std::unique_ptr<juce::AudioFormatReader> { formats.createReaderFor (file) }, file.getFileName());
+}
+
+juce::Result loadSong (SamplePtr& song, const juce::File& file, const std::function<bool (float)>& working)
+{
+    juce::AudioFormatManager formats;
+    formats.registerBasicFormats();
+    return readSample (song, std::unique_ptr<juce::AudioFormatReader> { formats.createReaderFor (file) }, file.getFileName(), longestSong, working);
 }
 } // namespace projectfile

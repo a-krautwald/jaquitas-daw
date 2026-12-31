@@ -1,8 +1,9 @@
 #pragma once
 
-#include "Voices.h"
+#include "Stretch.h"
 
 #include <atomic>
+#include <optional>
 
 namespace house
 {
@@ -45,6 +46,11 @@ public:
     void tryDrum (Drum drum)           { triedDrum.store (drum); }
     void tryNote (Part part, int note) { triedNotes[static_cast<std::size_t> (part)].store (note); }
 
+    /** Plays this instead of what's in the sampler, in time with everything else, until it's called with nothing. A loop goes round. */
+    void preview (SamplePtr);
+    /** Where that loop is, in beats from its start, or -1. */
+    float previewPlace() const { return shownPlace.load (std::memory_order_relaxed); }
+
     /** The built-in sound of the sampler. */
     const SamplePtr& builtInVoice() const { return voice; }
 
@@ -77,11 +83,21 @@ private:
 
     void takeChanges();
     void updateEffects();
+    /** The loops of a bar, or nothing once the track is over. */
+    std::optional<Loops> loopsIn (int bar, Mode) const;
+    /** Whether the loop that the sampler plays carries on into the bar after this one. */
+    bool samplerGoesOn() const;
     /** False once the track is over. */
     bool startBar();
     void startStep();
     void hit (Drum, float velocity);
     void playNote (Part, const NoteStep&);
+    void playSampler (const NoteStep&, bool isTried);
+    void playPreview();
+    /** Where the music is in a loop, in beats from its start, counted from the bar in which the sampler came in. */
+    double placeIn (const Sample&) const;
+    /** Which bar of a loop to play in this one. */
+    int barsIntoLoop() const;
     void silence();
     float pumpGain();
     void show (int bar, const Loops&);
@@ -101,12 +117,12 @@ private:
     struct Sounds
     {
         std::array<SamplePtr, numDrums> drums;
-        SamplePtr sampler;
+        SamplePtr sampler, preview;
     };
 
     // Interface thread
     std::array<std::array<SamplePtr, numDrums>, numKits> kits;
-    SamplePtr voice;
+    SamplePtr voice, previewed;
     std::vector<SamplePtr> kept; // every sample the audio thread might still be holding
 
     // Shared
@@ -114,9 +130,11 @@ private:
     Settings newSettings;
     Sounds newSounds;
     bool changed = false;
+    int newPreview = 0; // counts them
     std::atomic<bool> shouldPlay { false }, ringsOut { false };
     std::atomic<Mode> wantedMode { Mode::loop };
     std::atomic<int> wantedBar { -1 }, triedDrum { -1 }, shownStep { -1 };
+    std::atomic<float> shownPlace { -1.0f };
     std::array<std::atomic<int>, numParts> triedNotes { -1, -1, -1, -1 };
     std::atomic<std::uint64_t> shownBar { 0 }; // the number and the loops together, so that they always match
     std::array<std::atomic<float>, numParts> peaks { 0.0f, 0.0f, 0.0f, 0.0f };
@@ -129,7 +147,9 @@ private:
     Bass bass;
     Lead lead;
     Stages bassStages, leadStages;
-    Voices sampler;
+    Voices sampler, previewSound;
+    LoopVoices samplerLoop, previewLoop;
+    int shownPreview = 0;
     std::array<Tone, numParts> tones;
     Delay echo;
     Reverb room;
@@ -137,6 +157,8 @@ private:
     double rate = 48000.0, untilNextStep = 0.0;
     int step = 0, bar = 0;
     Loops loops { -1, -1, -1, -1 }; // as they were at the start of the bar
+    int samplerBars = 0; // how many the sampler has played the same loop for
+    double beatInBar = 0.0;
     bool playing = false;
     double sinceKick = 1.0e9, pumpLength = 1.0;
     std::array<float, numParts> faders {}, echoSends {}, roomSends {};

@@ -48,8 +48,8 @@ std::vector<Knob> knobsOf (house::Part part)
                      { "Length", "Short stabs, or long chords", [] (Settings& s) -> float& { return s.lead.length; } }, echo, room };
         case house::samplerPart:
             return { { "Pitch", "An octave down to an octave up", [] (Settings& s) -> float& { return s.sampler.pitch; }, true },
-                     { "Length", "Cuts the sound shorter", [] (Settings& s) -> float& { return s.sampler.length; } },
-                     { "Start", "Skips the beginning of the sound", [] (Settings& s) -> float& { return s.sampler.start; } }, echo, room };
+                     { "Length", "Cuts the sound shorter. A loop fades after every lit step", [] (Settings& s) -> float& { return s.sampler.length; } },
+                     { "Start", "Skips the beginning of the sound. A loop starts from another step, and stays in time", [] (Settings& s) -> float& { return s.sampler.start; } }, echo, room };
         case house::drumPart:
         case house::numParts: break;
     }

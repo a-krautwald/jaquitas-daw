@@ -10,6 +10,7 @@
 namespace house
 {
 constexpr int numSteps = 16, numLoops = 4, numNotes = 8, numBars = 192, barsInPhrase = 8, numPhrases = numBars / barsInPhrase;
+constexpr int stepsInBeat = 4, beatsInBar = 4, maxClipBars = 4; // a clip is a loop cut out of a song
 
 enum Drum { kick, clap, snare, closedHat, openHat, percussion, numDrums };
 enum Kit { kit707, kit808, kit909, numKits };
@@ -127,6 +128,17 @@ struct Sample
     std::string name;
     double rate = 48000.0;
     std::vector<float> left, right; // right is empty for a mono sound
+
+    /** For a loop: where each of its beats is, in samples, and where it ends. It follows the tempo of the project. */
+    std::vector<double> beats;
+    struct Onset
+    {
+        double at, beat; // in samples, and in beats from the start of the loop
+    };
+    std::vector<Onset> onsets; // where its sounds begin
+
+    bool isLoop() const { return beats.size() > 1; }
+    int numBeats() const { return isLoop() ? static_cast<int> (beats.size()) - 1 : 0; }
 };
 using SamplePtr = std::shared_ptr<const Sample>;
 

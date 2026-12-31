@@ -38,7 +38,22 @@ Every note is in A minor, so none of them can be wrong. Double-click a knob to r
 
 ### Your own sounds
 
-**Load** next to a drum, or **Load a sound** in the sampler, takes WAV, AIFF, MP3, FLAC and Ogg files, up to 20 seconds of each. You can also drop a file onto the machine. They're stored in the project, so one `.jaquitas` file has everything. In the sampler, **Chops** cuts the sound into eight and puts one on each row.
+**Load** next to a drum, or **Load a sound** in the sampler, takes WAV, AIFF, MP3, FLAC and Ogg files. You can also drop a file onto the machine. What you use of them is stored in the project, so one `.jaquitas` file has everything: up to 20 seconds of a sound, or a loop of up to four bars. In the sampler, **Chops** cuts the sound into eight and puts one on each row.
+
+### A loop from a song
+
+![Cutting a loop: the whole song at the top, and the beats of the part that's picked below](docs/screenshots/cutter.png)
+
+Load a song into the sampler, and it finds the beats and draws a line on each. It looks at the first ten minutes or so.
+
+- **Click** where the loop should begin, or **drag** across the beats you want, up to four bars. The handles at both ends jump from beat to beat. Click in the whole song at the top to go somewhere else.
+- **Listen** plays it round and round at the tempo of your track. Press Play as well to hear it with everything else.
+- If the lines are in the wrong place, there are buttons below to have half or twice as many, or to move them.
+- **Use this loop** puts it in the sampler, where it follows the tempo from then on, without changing its pitch. **Trim** takes you back to pick other beats, until you close the app.
+
+A lit step plays the loop from where the music is, so it's always in time: step 1 plays all of it, and a step in the middle brings it in there. It goes on into the next bar if that has step 1 lit. The rows change its pitch. **Chops** plays an eighth of the loop from each row, and those keep to the tempo as well.
+
+For something without beats, such as a voice, choose **One sound** and drag over the part you want.
 
 The drums and the built-in voice are generated from scratch in code. There are no recordings of the original machines in them, and Jaquitas has nothing to do with their makers.
 
